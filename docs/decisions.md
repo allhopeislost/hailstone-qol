@@ -715,3 +715,13 @@ because items sharing a proc spell can have different rates.
 Why: players want to know how often a weapon procs; the client has the value (`proc_rate()` of the item's
 proc effect) and a client change exposes it as `procRate`. Clients without that change must keep working.
 Rules out: an estimated chance per hit or procs per minute (needs DEX, delay and server rules); a new option.
+
+## D061 The proc rate line replaces the Proc kind line
+Status: Accepted
+Recorded: 2026-11-29
+Supersedes: D060 (only where the line sits and its colour; the rest stands)
+Decision: when an item's proc has a rate line, the Spell info section shows `Proc rate: ...` in place of the
+`Proc` kind line, in the add-on's extra-detail blue (`SI.EXTRA_COLOR`). Without a rate (an older client) the
+`Proc` line stays as before.
+Why: ingame the section showed `Proc` and `Proc rate: normal` on two lines; the rate line already names the kind.
+Rules out: a second line repeating the kind.

@@ -520,9 +520,13 @@ local function spellSection(entry, rate, s, width)
   ui.SetCursorScreenPos(x + pad, y + pad)
   ui.BeginGroup()
   SI.colored(entry.name, SI.EXTRA_COLOR)
-  if entry.kind then SI.colored(entry.kind, C.muted) end
-  -- Blue like the other extra details the add-on adds (effect values, timing).
-  if rate then SI.colored(rate, SI.EXTRA_COLOR) end
+  -- "Proc rate: ..." already names the kind, so it replaces the "Proc" line instead of repeating it. Blue like
+  -- the other extra details the add-on adds (effect values, timing).
+  if rate then
+    SI.colored(rate, SI.EXTRA_COLOR)
+  elseif entry.kind then
+    SI.colored(entry.kind, C.muted)
+  end
   local fields = SI.shallowCopy(entry.fields)
   SI.metadataLine(fields, SI.META_SUMMARY, C.text)
   SI.drawEffects(entry.ordered, inner, s)

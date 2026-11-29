@@ -488,9 +488,15 @@ end
 item(1, 1, 'Fast Proc', 'desc')
 frame()
 assert(has(colored, 'Shared Proc') and has(colored, 'Proc rate: +50%'))
+local function line(list, text)
+  for _, entry in ipairs(list) do if entry == text then return true end end
+  return false
+end
+assert(not line(colored, 'Proc'), 'the rate line replaces the kind line')
 item(1, 2, 'Old Client Proc', 'desc')
 frame()
 assert(has(colored, 'Shared Proc') and not has(colored, 'Proc rate: +50%'))
+assert(line(colored, 'Proc'), 'without a rate the kind line stays')
 -- A function that errors, or a plugin without it, shows nothing and does not fail.
 load()
 spellInfoImpl = function() error('broken') end
