@@ -702,3 +702,16 @@ one script spawn not on that list. Plane of Hate (`hateplane`) lists its 15 name
 Rules out: a perfect list from data alone; chests and event spawns with unique loot can pass, and a
 named that shares its name with common mobs (e.g. `an_evil_eye` in Lower Guk) can be missed.
 A hand-kept include/exclude list is the next step if those matter.
+
+## D060 An item's proc shows its proc rate when the client sends it
+Status: Accepted
+Recorded: 2026-11-29
+Decision: when the item display's spell is the item's proc (`kind = 'Proc'`), `item_spell_info` adds
+`procRate`, a text line from the item record's `procRate` field: `Proc rate: normal` for 0, otherwise
+`Proc rate: +50%` style. The value is the server's modifier on the normal proc chance. The line sits under
+the kind in the Spell info section. No field, a non-integer, a value at or below -100 or above 10000 (an
+unsigned wrap) gives no line. The rate is kept on the per-item view, not on the per-spell prepared entry,
+because items sharing a proc spell can have different rates.
+Why: players want to know how often a weapon procs; the client has the value (`proc_rate()` of the item's
+proc effect) and a client change exposes it as `procRate`. Clients without that change must keep working.
+Rules out: an estimated chance per hit or procs per minute (needs DEX, delay and server rules); a new option.

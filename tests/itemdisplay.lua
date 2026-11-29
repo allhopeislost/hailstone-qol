@@ -478,6 +478,19 @@ assert(has(headings, 'Spell info') and has(colored, 'Worn'))
 item(1, 2, 'Unnamed', 'desc')
 frame()
 assert(has(colored, 'Spell'))
+-- The proc rate comes from the per-item view: two items sharing a proc spell keep their own rate,
+-- and a view without it (an older client) draws no rate line.
+load()
+spellInfoImpl = function(record)
+  return {id = 800, name = 'Shared Proc', kind = 'Proc', metadata = '', effects = {},
+    procRate = record.id == 1 and 'Proc rate: +50%' or nil}
+end
+item(1, 1, 'Fast Proc', 'desc')
+frame()
+assert(has(colored, 'Shared Proc') and has(colored, 'Proc rate: +50%'))
+item(1, 2, 'Old Client Proc', 'desc')
+frame()
+assert(has(colored, 'Shared Proc') and not has(colored, 'Proc rate: +50%'))
 -- A function that errors, or a plugin without it, shows nothing and does not fail.
 load()
 spellInfoImpl = function() error('broken') end

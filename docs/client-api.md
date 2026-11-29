@@ -94,6 +94,9 @@ next to `clickSpell` and `scrollSpell`). These five spell-id fields were added t
 (commit 66758e7), now merged to main, and use camelCase like the rest of the record. A missing effect returns `0`
 or `-1`, which counts as "no spell".
 
+Optional: `procRate`, the proc effect's rate modifier (0 = normal, 50 = 50% more often). Added by a separate
+custom-client change; **unverified ingame**. Older clients do not send it, and then no proc rate line is shown.
+
 ## Spawn fields
 
 From `hs.spawn(id)` (source): `id`, `name`, `level`, `class`, `race`, `owner`, `guild`, `npc`, `corpse`, `x`, `y`,

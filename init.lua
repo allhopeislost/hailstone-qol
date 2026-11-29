@@ -78,7 +78,7 @@ hs.ui_function('spell_view', function(id)
 end)
 
 -- The spell an item window's record carries (focus, proc, worn, click, then scroll), in the spell
--- window's shape plus id, name and kind. Part of the item information switch; nil when the option
+-- window's shape plus id, name and kind (and procRate, a text line, for a proc). Part of the item information switch; nil when the option
 -- is off, the record has no spell id, or hs.spell is missing or has no record for it.
 hs.ui_function('item_spell_info', function(item)
   if not settings.get('item_info') then return nil end
@@ -90,6 +90,8 @@ hs.ui_function('item_spell_info', function(item)
   view.id = positiveInteger(spell.id) and spell.id or id
   view.name = type(spell.name) == 'string' and spell.name or nil
   view.kind = kind
+  -- Only clients that send `procRate` get the line; older ones show the spell as before.
+  if kind == 'Proc' then view.procRate = info.item_proc_rate(item) end
   return view
 end)
 

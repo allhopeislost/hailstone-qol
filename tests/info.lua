@@ -2,6 +2,15 @@ local info = require('core.info')
 assert(info.spell(nil) == nil and info.item(nil) == nil)
 assert(info.spell_details(nil) == nil)
 
+-- Item proc rate: a modifier on the normal chance; no field (older client) or an unusable value: no line.
+assert(info.item_proc_rate({procRate = 0}) == 'Proc rate: normal')
+assert(info.item_proc_rate({procRate = 50}) == 'Proc rate: +50%')
+assert(info.item_proc_rate({procRate = -25}) == 'Proc rate: -25%')
+assert(info.item_proc_rate({}) == nil and info.item_proc_rate(nil) == nil)
+for _, bad in ipairs({'50', 1.5, -100, 4294967295, 0 / 0, math.huge, true}) do
+  assert(info.item_proc_rate({procRate = bad}) == nil, tostring(bad))
+end
+
 -- Partial records remain useful when optional custom-client data is absent.
 local spell = {id = 7, name = 'Example', class_level = {255, 3}, timer_id = 4, cast_time = 1000,
   recovery_time = 1000, recast_time = 5000, mana = 80, target_type = 0, skill = 1, is_skill = false,

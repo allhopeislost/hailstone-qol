@@ -506,10 +506,12 @@ local function itemSpell(plugin, data, enabled)
       fields = fields, other = other }
     spellPrepared[view.id] = entry
   end
-  return entry
+  -- The proc rate belongs to the item, not the spell, so it comes from the per-item view.
+  local rate = type(view.procRate) == "string" and view.procRate ~= "" and view.procRate or nil
+  return entry, rate
 end
 
-local function spellSection(entry, s, width)
+local function spellSection(entry, rate, s, width)
   W.Heading("Spell info")
   ui.PushFont(T.font.small)
   local pad = 8 * s
@@ -519,6 +521,7 @@ local function spellSection(entry, s, width)
   ui.BeginGroup()
   SI.colored(entry.name, SI.EXTRA_COLOR)
   if entry.kind then SI.colored(entry.kind, C.muted) end
+  if rate then SI.colored(rate, C.muted) end
   local fields = SI.shallowCopy(entry.fields)
   SI.metadataLine(fields, SI.META_SUMMARY, C.text)
   SI.drawEffects(entry.ordered, inner, s)
@@ -629,8 +632,8 @@ local function body(win, w, h, s)
     ui.TextWrapped(extra)
     ui.PopFont()
   end
-  local spell = itemSpell(plugin, data, detailsOn)
-  if spell then spellSection(spell, s, cw) end
+  local spell, rate = itemSpell(plugin, data, detailsOn)
+  if spell then spellSection(spell, rate, s, cw) end
   if type(data) == "table" then versionControls(win, data.id, plugin, s, cw) end
   ui.Dummy(0, 4 * s)
   ui.EndChild()

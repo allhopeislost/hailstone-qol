@@ -132,6 +132,19 @@ function M.item_spell(item)
   return nil
 end
 
+-- The proc rate line for an item whose spell is its proc. The record's `procRate` is the server's
+-- modifier on the normal proc chance (0 = normal, 50 = 50% more often). A record without it (a client
+-- that does not send the field) or with an unusable value gets no line: nil.
+-- A modifier of -100% or less would mean no procs at all; one above the cap is a wrapped unsigned value.
+local PROC_RATE_MIN_EXCLUSIVE, PROC_RATE_MAX, PROC_RATE_NORMAL = -100, 10000, 0
+function M.item_proc_rate(item)
+  if type(item) ~= 'table' then return nil end
+  local rate = number(item.procRate)
+  if not rate or rate % 1 ~= 0 or rate <= PROC_RATE_MIN_EXCLUSIVE or rate > PROC_RATE_MAX then return nil end
+  if rate == PROC_RATE_NORMAL then return 'Proc rate: normal' end
+  return ('Proc rate: %+d%%'):format(rate)
+end
+
 function M.item(item)
   if type(item) ~= 'table' then return nil end
   local lines = {}
