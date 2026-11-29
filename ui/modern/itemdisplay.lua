@@ -521,7 +521,8 @@ local function spellSection(entry, rate, s, width)
   ui.BeginGroup()
   SI.colored(entry.name, SI.EXTRA_COLOR)
   if entry.kind then SI.colored(entry.kind, C.muted) end
-  if rate then SI.colored(rate, C.muted) end
+  -- Blue like the other extra details the add-on adds (effect values, timing).
+  if rate then SI.colored(rate, SI.EXTRA_COLOR) end
   local fields = SI.shallowCopy(entry.fields)
   SI.metadataLine(fields, SI.META_SUMMARY, C.text)
   SI.drawEffects(entry.ordered, inner, s)

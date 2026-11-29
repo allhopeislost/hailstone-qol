@@ -1,11 +1,11 @@
 hailstone-addon 1
 name qol
 kind script
-version 0.3.21
+version 0.3.22
 author allhopeislost
 description Quality of life improvements.
 caps read,ui,extend,commands,actions,target,move,packets,chat
-notes https://github.com/allhopeislost/hailstone-qol/releases/tag/v0.3.21
-package any 606814 40f58972c165237abdac2a209b776e7f5900e86d902ff9891d3120f9d7f18825 qol-0.3.21.zip
+notes https://github.com/allhopeislost/hailstone-qol/releases/tag/v0.3.22
+package any 606854 5e79059d5e5f402f27816b05ecaed28992ecedd102f3023725f3c495909529c7 qol-0.3.22.zip
 key 4300f2e14fa952b9da093aa9dfb0cd74d35195def8083748106afdffaacf645e
-signature f69b4b94b9cca0d86844a5372cb6791ffbd8f91bbde5e0a4c1bc1bcd1cf3c6b77ec8da50d2294e535a4e0dd1c2dac0a04af3be5fcbb5e2c9e51b7ccbd9d3fa07
+signature 471e88f9290276b693d46e883732610added41d129e4acc6156e46d04471a6d4aa38bd87e4ebaf18a037de3037ce26115a5effa06b99181b6e24cfe07afb2303
