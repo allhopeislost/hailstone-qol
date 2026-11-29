@@ -8,27 +8,27 @@ Usage:
     python3 tools/gen_named_data.py --dump /path/to/release-peq.sql
     python3 tools/gen_named_data.py --dump /path/to/release-peq.sql --out core/named_data.lua
 
-The dump is streamed (no database server needed); the output is deterministic apart
-from the `generated` date line: zones, named and drops are sorted, so re-running on a
-new dump gives a clean diff. Only zones with at least one named NPC are written.
+The dump is streamed (no database server needed) into a temporary SQLite file; the named rule
+itself is the SQL in tools/named_query.sql. The output is deterministic apart from the
+`generated` date line: zones, named and drops are sorted, so re-running on a new dump gives a
+clean diff. Only zones with at least one named NPC are written.
 
-Named detection (npc_types + loottable_entries):
-    an NPC is named when its loottable has at least one entry with mindrop >= 1 (a guaranteed
-    drop). That matches the community's named list in classic zones, where most named are
-    placeholder-style names (a_.../an_...) without a DB flag. Names that are #-prefixed, end in
-    a digit or contain "corpse" are still excluded, as are service NPCs (trainers/bankers/
-    merchants by class id). This replaces the old spawn_limit/rare_spawn/unique_/raid_target/
-    lastname rule (see docs/decisions.md D057).
+Named detection (tools/named_query.sql, docs/decisions.md D058):
+    the database has no "named" field, so a name is named when it looks like one in the world:
+    it has loot, a hostile faction, and is a rare spawn sharing its point with placeholders, a
+    fixed single spawn with gear almost nothing else drops, a spawn with a respawn far longer
+    than the zone's usual one, a script spawn (no spawn point, npc id in the zone's id range),
+    or spawn_limit = 1 with a loot signal. Service NPCs are excluded. Names keep their database
+    spelling minus a leading '#' and trailing '_'.
 
 Drops: loottable -> loottable_entries(probability) -> lootdrop -> lootdrop_entries(item_id, chance);
-effective chance = probability * chance / 100, kept when > 0.
+effective chance = probability * chance / 100, kept when > 0, the best chance over the npc ids
+behind a name. Item ids are kept as the database lists them (Fabled 9000xx included).
 
 Besides the named zones, a `loot` index maps every placeholder-style spawned name (a_.../an_...,
 letters, no trailing digit) to its drops (effective chance >= 5%, at most 12 per name, keyed like
 Lua's nameKey: lowercase, underscores read as spaces). The /named window's drop list falls back to
-it for names a player tracks by hand that are not in a zone's named list. Drops come straight from
-the database's lootdrop_entries, including upgraded item ids (base id + 1,000,000 for Enchanted,
-+ 2,000,000 for Legendary) that the release DB lists as drops in their own right.
+it for names a player tracks by hand that are not in a zone's named list.
 """
 
 from __future__ import annotations
@@ -36,7 +36,9 @@ from __future__ import annotations
 import argparse
 import datetime
 import re
+import sqlite3
 import sys
+import tempfile
 from pathlib import Path
 
 # Class ids of service NPCs (same sets as core/findwalk.lua): not "named".
@@ -48,14 +50,21 @@ MERCHANTS = {41, 59, 61, 67, 68, 70}
 # compared by name key (lowercase, underscores read as spaces).
 EXCLUDED_NAMES = {"echo of the past"}
 
+# Tables (and the columns of them) loaded into SQLite; None keeps every column.
 TABLES = {
-    "zone", "spawn2", "spawnentry", "npc_types",
-    "loottable_entries", "lootdrop_entries", "items",
+    "zone": ("short_name", "long_name", "zoneidnumber", "version"),
+    "spawn2": ("id", "spawngroupID", "zone", "respawntime"),
+    "spawnentry": ("spawngroupID", "npcID", "chance"),
+    "npc_types": ("id", "name", "level", "class", "loottable_id", "spawn_limit", "npc_faction_id"),
+    "loottable_entries": ("loottable_id", "lootdrop_id", "mindrop", "probability"),
+    "lootdrop_entries": ("lootdrop_id", "item_id", "chance"),
+    "items": ("id", "Name", "slots"),
+    "npc_faction": ("id", "primaryfaction"),
+    "faction_list": ("id", "base"),
+    "faction_list_mod": ("faction_id", "mod", "mod_name"),
 }
 
-# npc_types columns we keep (by name).
-NPC_COLS = ("id", "name", "lastname", "level", "hp", "class", "loottable_id",
-            "spawn_limit", "rare_spawn", "unique_", "raid_target")
+QUERY = Path(__file__).resolve().parent / "named_query.sql"
 
 
 def split_tuples(values: str):
@@ -146,34 +155,11 @@ def stream(path: str):
                 table = None
 
 
-def rowdict(cols, row):
-    return dict(zip(cols, row))
-
-
 def is_service(class_id) -> bool:
     if not isinstance(class_id, int):
         return False
     return (TRAINER_FIRST <= class_id <= TRAINER_LAST
             or class_id in BANKERS or class_id in MERCHANTS)
-
-
-def is_named(npc: dict, mindrop_lts: set) -> bool:
-    """A named NPC is one whose loottable has a guaranteed drop (mindrop >= 1).
-
-    Placeholder-style names (a_.../an_...) count too: classic named mostly have such names and
-    no DB flag. Names that are #-prefixed, end in a digit or contain "corpse" are server/event
-    spawns and stay out (D057).
-    """
-    name = npc.get("name")
-    if not isinstance(name, str) or not name:
-        return False
-    low = name.lower()
-    if not re.search(r"[a-z]", low):
-        return False  # invisible/trigger names ("_", "__") are never named
-    if low.startswith("#") or low[-1].isdigit() or "corpse" in low:
-        return False
-    lt = npc.get("loottable_id")
-    return isinstance(lt, int) and lt in mindrop_lts
 
 
 def lua_str(s: str) -> str:
@@ -190,70 +176,69 @@ def main() -> int:
     parser.add_argument("--max-drops", type=int, default=200, help="cap drops per named (default 200)")
     args = parser.parse_args()
 
-    # pass 1: zones, spawns, spawn entries
+    with tempfile.TemporaryDirectory(prefix="named-") as tmp:
+        db = sqlite3.connect(str(Path(tmp) / "release.sqlite"))
+        load(db, args.dump)
+        db.executescript(QUERY.read_text(encoding="utf-8"))
+        return write(db, args)
+
+
+def load(db: sqlite3.Connection, dump: str) -> None:
+    """Copy the TABLES columns of the dump into SQLite."""
+    made, counts = set(), {}
+    for table, cols, rows in stream(dump):
+        want = [c for c in (TABLES[table] or cols) if c in cols]
+        idx = [cols.index(c) for c in want]
+        if table not in made:
+            db.execute(f'CREATE TABLE "{table}" (' + ", ".join(f'"{c}"' for c in want) + ")")
+            made.add(table)
+        db.executemany(f'INSERT INTO "{table}" VALUES (' + ",".join("?" * len(want)) + ")",
+                       ([r[i] for i in idx] for r in rows if len(r) == len(cols)))
+        counts[table] = counts.get(table, 0) + len(rows)
+    missing = set(TABLES) - made
+    if missing:
+        raise SystemExit(f"tables missing from the dump: {', '.join(sorted(missing))}")
+    db.commit()
+    print("loaded " + ", ".join(f"{t} {n}" for t, n in sorted(counts.items())), file=sys.stderr)
+
+
+def by_chance(drops) -> list:
+    return sorted(drops, key=lambda x: (-x[1], x[0]))
+
+
+def write(db: sqlite3.Connection, args) -> int:
+    items = dict(db.execute("SELECT id, Name FROM items"))
     zone_long = {}
-    zone_groups = {}   # zone short -> set(spawngroupID)
-    group_npcs = {}    # spawngroupID -> set(npcID)
-    spawned_npc_ids = set()
-    for table, cols, rows in stream(args.dump):
-        if table == "zone":
-            for r in rows:
-                d = rowdict(cols, r)
-                short = d.get("short_name")
-                if isinstance(short, str) and short:
-                    zone_long[short.lower()] = d.get("long_name") or short
-        elif table == "spawn2":
-            for r in rows:
-                d = rowdict(cols, r)
-                z = d.get("zone")
-                if isinstance(z, str) and z:
-                    zone_groups.setdefault(z.lower(), set()).add(d.get("spawngroupID"))
-        elif table == "spawnentry":
-            for r in rows:
-                d = rowdict(cols, r)
-                g, npc = d.get("spawngroupID"), d.get("npcID")
-                if g is not None and npc is not None:
-                    group_npcs.setdefault(g, set()).add(npc)
-                    spawned_npc_ids.add(npc)
-    print(f"pass 1: {len(zone_long)} zones, {len(zone_groups)} zones with spawns, "
-          f"{len(group_npcs)} groups, {len(spawned_npc_ids)} spawned npc ids", file=sys.stderr)
+    for short, long_name in db.execute("SELECT short_name, long_name FROM zone ORDER BY version DESC"):
+        if isinstance(short, str) and short:
+            zone_long[short.lower()] = long_name or short
 
-    # pass 2: npc_types of spawned npcs (only the columns we need)
-    npcs = {}  # id -> dict of NPC_COLS
-    want_idx = None
-    for table, cols, rows in stream(args.dump):
-        if table == "npc_types":
-            want_idx = [cols.index(c) for c in NPC_COLS]
-            for r in rows:
-                if r[want_idx[0]] in spawned_npc_ids:
-                    npcs[r[want_idx[0]]] = {c: r[i] for c, i in zip(NPC_COLS, want_idx)}
-    print(f"pass 2: {len(npcs)} npc_types kept", file=sys.stderr)
+    # per zone: the named of the query with their loot
+    loot_of = {}
+    for zone, name, item, chance in db.execute("SELECT zone, name, item, chance FROM named_loot"):
+        loot_of.setdefault((zone, name), []).append((item, chance))
+    zones = {}  # zone -> lower(name) -> entry; names differing only in case are one named
+    for zone, name, level in db.execute("SELECT zone, name, level FROM named ORDER BY zone, name"):
+        if re.sub(r"\s+", " ", name.replace("_", " ").strip().lower()) in EXCLUDED_NAMES:
+            continue
+        entry = zones.setdefault(zone, {}).setdefault(name.lower(), {"name": name, "level": 0, "drops": {}})
+        entry["level"] = max(entry["level"], level or 0)
+        for iid, chance in loot_of.get((zone, name), []):
+            entry["drops"][iid] = max(entry["drops"].get(iid, 0), chance)
+    for by_name in zones.values():
+        for entry in by_name.values():
+            entry["drops"] = by_chance(entry["drops"].items())[:args.max_drops]
+    zones = {z: {"long": zone_long.get(z, z), "named": [n[k] for k in sorted(n)]}
+             for z, n in zones.items()}
 
-    # pass 3: loot chain and item names
-    lte = {}  # loottable_id -> [(lootdrop_id, probability)]
-    lde = {}  # lootdrop_id -> [(item_id, chance)]
-    items = {}  # item id -> Name
-    mindrop_lts = set()  # loottables with a guaranteed drop -> the named rule (D057)
-    for table, cols, rows in stream(args.dump):
-        if table == "loottable_entries":
-            for r in rows:
-                d = rowdict(cols, r)
-                lte.setdefault(d.get("loottable_id"), []).append(
-                    (d.get("lootdrop_id"), d.get("probability")))
-                md = d.get("mindrop")
-                if isinstance(md, int) and md >= 1:
-                    mindrop_lts.add(d.get("loottable_id"))
-        elif table == "lootdrop_entries":
-            for r in rows:
-                d = rowdict(cols, r)
-                lde.setdefault(d.get("lootdrop_id"), []).append(
-                    (d.get("item_id"), d.get("chance")))
-        elif table == "items":
-            for r in rows:
-                d = rowdict(cols, r)
-                items[d.get("id")] = d.get("Name")
-    print(f"pass 3: {len(lte)} loottables ({len(mindrop_lts)} with mindrop >= 1), "
-          f"{len(lde)} lootdrops, {len(items)} items", file=sys.stderr)
+    used_items = sorted({iid for z in zones.values() for n in z["named"] for iid, _ in n["drops"]})
+
+    lte = {}
+    for lt, ld, prob in db.execute("SELECT loottable_id, lootdrop_id, probability FROM loottable_entries"):
+        lte.setdefault(lt, []).append((ld, prob))
+    lde = {}
+    for ld, iid, chance in db.execute("SELECT lootdrop_id, item_id, chance FROM lootdrop_entries"):
+        lde.setdefault(ld, []).append((iid, chance))
 
     def drops_of(loottable_id):
         out = {}
@@ -264,39 +249,10 @@ def main() -> int:
                 eff = round(min(100.0, (prob if isinstance(prob, (int, float)) else 100) * chance / 100.0), 2)
                 if eff > 0:
                     out[item_id] = max(out.get(item_id, 0), eff)
-        return sorted(((iid, c) for iid, c in out.items()), key=lambda x: (-x[1], x[0]))[:args.max_drops]
+        return by_chance(out.items())
 
-    # per zone: named npc entries, deduped by lower name (drops merged, max chance)
-    zones = {}
-    for zshort, groups in zone_groups.items():
-        by_name = {}
-        for g in groups:
-            for nid in group_npcs.get(g, ()):
-                npc = npcs.get(nid)
-                if not npc or not isinstance(npc.get("name"), str):
-                    continue
-                if is_service(npc.get("class")):
-                    continue
-                if not is_named(npc, mindrop_lts):
-                    continue
-                key = npc["name"].lower()
-                if re.sub(r"\s+", " ", key.replace("_", " ").strip()) in EXCLUDED_NAMES:
-                    continue
-                entry = by_name.get(key)
-                if entry is None:
-                    by_name[key] = {"name": npc["name"], "level": npc.get("level") or 0,
-                                    "drops": drops_of(npc.get("loottable_id"))}
-                else:
-                    entry["level"] = max(entry["level"], npc.get("level") or 0)
-                    merged = {iid: c for iid, c in entry["drops"]}
-                    for iid, c in drops_of(npc.get("loottable_id")):
-                        merged[iid] = max(merged.get(iid, 0), c)
-                    entry["drops"] = sorted(merged.items(), key=lambda x: (-x[1], x[0]))[:args.max_drops]
-        if by_name:
-            named = sorted(by_name.values(), key=lambda e: e["name"].lower())
-            zones[zshort] = {"long": zone_long.get(zshort, zshort), "named": named}
-
-    used_items = sorted({iid for z in zones.values() for n in z["named"] for iid, _ in n["drops"]})
+    npcs = {nid: {"name": name, "class": cls, "loottable_id": lt} for nid, name, cls, lt in db.execute(
+        "SELECT id, name, class, loottable_id FROM npc_types WHERE id IN (SELECT npcID FROM spawnentry)")}
 
     # Loot index for placeholder-style names the named rule excludes (hand-tracked names get
     # their drops through this): a_.../an_..., letters, no trailing digit, not a corpse, not #.
@@ -305,7 +261,7 @@ def main() -> int:
         return k or None
 
     loot = {}
-    for nid, npc in npcs.items():
+    for _nid, npc in npcs.items():
         name = npc.get("name")
         if not isinstance(name, str) or not name:
             continue

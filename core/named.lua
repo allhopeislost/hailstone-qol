@@ -233,6 +233,12 @@ end
 
 -- Precompute each living NPC's comparison keys once. A /named refresh matches every row
 -- against the same spawn set; doing gsub + keyOf per row per spawn was the hot path.
+-- The data keeps names without the leading '#' the database gives many named (D058), so
+-- the spawn's keys drop it too.
+local function unhashed(key)
+  return key and (key:gsub('^#+', ''))
+end
+
 local function buildSpawnIndex(spawns)
   local index = {}
   if type(spawns) ~= 'table' then return index end
@@ -240,8 +246,8 @@ local function buildSpawnIndex(spawns)
     if type(spawn) == 'table' and spawn.npc == true and spawn.corpse ~= true then
       index[#index + 1] = {
         spawn = spawn,
-        displayKey = M.keyOf(findwalk.displayName(spawn)),
-        rawKey = M.keyOf(type(spawn.name) == 'string' and spawn.name or ''),
+        displayKey = unhashed(M.keyOf(findwalk.displayName(spawn))),
+        rawKey = unhashed(M.keyOf(type(spawn.name) == 'string' and spawn.name or '')),
       }
     end
   end

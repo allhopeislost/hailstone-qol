@@ -111,6 +111,9 @@ local corpsed = { { id = 4, name = 'a_frenzied_ghoul', npc = true, corpse = true
 assert(named.matchSpawn(corpsed, nil, 'a frenzied ghoul') == nil, 'a corpse does not count')
 local pced = { { id = 5, name = 'a_frenzied_ghoul', npc = false, x = 1, y = 0, z = 0 } }
 assert(named.matchSpawn(pced, nil, 'a frenzied ghoul') == nil, 'a player does not count')
+local hashed = { { id = 6, name = '#Lord_of_Ire00', npc = true, x = 1, y = 0, z = 0 } }
+hit = named.matchSpawn(hashed, nil, 'Lord_of_Ire')
+assert(hit and hit.id == 6, 'a spawn named #Name matches the data name Name (D058)')
 
 -- rows: the data's named plus tracked custom names; spawned/id/dist only in the current zone.
 local rowData = {
@@ -225,16 +228,31 @@ for _, drop in ipairs(frenzied.drops) do
 end
 assert(hasSash and file.items[1365] == 'Flowing Black Silk Sash', 'the ghoul drops the silk sash at 20%')
 
--- the mindrop rule (D057): community named without a DB flag are listed; flagged junk and
--- #-prefixed server spawns are not. Drops keep upgraded item ids with the DB's own names.
-local gukByName = {}
-for _, entry in ipairs(file.zones.gukbottom.named) do gukByName[entry.name] = entry end
+-- the named query (D058): community named are listed, junk is not, and names lose the
+-- database's leading '#'. Drops keep upgraded item ids with the DB's own names.
+local function byName(short)
+  local out = {}
+  for _, entry in ipairs(file.zones[short].named) do out[entry.name] = entry end
+  return out
+end
+local gukByName = byName('gukbottom')
 assert(gukByName['a_reanimated_hand'] and gukByName['a_ghoul_scribe'] and gukByName['a_minotaur_elder'],
   'Lower Guk lists the community named that had no DB flag')
 assert(gukByName['Zol_Ghoul_Knight'] == nil, 'a flagged non-named is not listed')
-local hashName
-for name in pairs(gukByName) do if name:sub(1, 1) == '#' then hashName = name end end
-assert(hashName == nil, 'no #-prefixed server spawns in the named list')
+for short, zone in pairs(file.zones) do
+  for _, entry in ipairs(zone.named) do
+    assert(entry.name:sub(1, 1) ~= '#', 'names lose their leading #: ' .. short .. ' ' .. entry.name)
+  end
+end
+local hate = byName('hateplane')
+for _, name in ipairs({ 'Innoruuk', 'Maestro_of_Rancor', 'Lord_of_Ire', 'Ashenbone_Broodmaster',
+    'Coercer_T`vala', 'Master_of_Spite', 'Mistress_of_Scorn', 'Hand_of_the_Maestro' }) do
+  assert(hate[name], 'Plane of Hate lists ' .. name)
+end
+assert(hate['a_Disciple_of_Innoruuk'] == nil, 'Plane of Hate trash is not listed')
+assert(byName('potimeb')['Quarm'], 'a script-spawned boss (no spawn point) is listed')
+assert(file.zones.shadowhaven == nil or byName('shadowhaven')['Defender_Yoel'] == nil,
+  'city guards of a friendly faction are not listed')
 assert(file.items[900010] == 'Fabled Cloak of Flames', 'an upgraded drop keeps its DB name')
 
 -- the loot index for hand-tracked (placeholder-style) names also keeps the drops of names a

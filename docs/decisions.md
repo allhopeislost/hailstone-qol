@@ -677,3 +677,28 @@ client has no name for it. The names are lowercase, like the limit phrases and t
 Why: the Dark Reaver (Legendary) item window showed `Resist type: 1` next to readable effects; the client names the
 same field and the add-on already carried the table for proc summaries (`45 fire damage`).
 Rules out: guessing a name for an id the client does not name; a second resist table; a new option or file.
+
+## D058 Named detection is a world-signal query over the database
+Status: Accepted
+Recorded: 2026-11-29
+Supersedes: D057 (the mindrop rule; the drop lists, the loot index and the upgraded item ids stand)
+Decision: `tools/gen_named_data.py` loads the dump into a temporary SQLite file and takes the named
+list from `tools/named_query.sql`. A name is named when it has loot and one signal holds. Except
+for the long-respawn signal, its primary faction must also not be indifferent-or-better for any
+player race (decided per name over all zones). The signals: a rare spawn sharing its point
+with placeholders (at most ~1.5 per zone) with a guaranteed drop on a small loottable or gear only
+it drops; a fixed single spawn with such gear; a respawn timer far longer than the zone's usual
+one; a script spawn (no spawn point, npc id in the zone's id range, id / 1000); or `spawn_limit = 1`
+with a loot signal. Service NPCs stay out. Names lose the database's leading `#` and trailing `_`,
+and names differing only in case are one named. The /named window strips a leading `#` from a
+living spawn's name before matching, so a spawn sent as `#Name` still matches (whether the server
+sends the `#` is unverified; stripping is harmless when it does not). Regenerated data: 282 zones,
+2,924 named, 31,527 drops, 7,943 loot-index names, 13,203 items (2.09 MB).
+Why: the mindrop rule missed eight Plane of Hate minibosses, listed 59 Shadow Haven city guards
+and found no Plane of Time boss; the old flags listed whole cities. `#`-prefixed names turned out
+to be the database's named, not server junk. Checked against the game's own "Hunter of The Plane
+of Hate" achievement (Allakhazam): all 36 named of `hateplaneb` are found, plus the raid bosses and
+one script spawn not on that list. Plane of Hate (`hateplane`) lists its 15 named and no trash.
+Rules out: a perfect list from data alone; chests and event spawns with unique loot can pass, and a
+named that shares its name with common mobs (e.g. `an_evil_eye` in Lower Guk) can be missed.
+A hand-kept include/exclude list is the next step if those matter.
