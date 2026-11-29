@@ -97,6 +97,12 @@ or `-1`, which counts as "no spell".
 Optional: `procRate`, the proc effect's rate modifier (0 = normal, 50 = 50% more often). Added by a separate
 custom-client change; **unverified ingame**. Older clients do not send it, and then no proc rate line is shown.
 
+Optional: `procLevel`, the proc effect's required level (the packet's `level2`, MacroQuest's `RequiredLevel`; EQEmu
+does not fire the proc below it). `level` is the proc's caster level and is not the right field. Added by a separate
+custom-client change; **unverified ingame**. Older clients do not send it, and then no level line is shown.
+
+`hs.player().level` (source) is read by the `player_level` plugin function.
+
 ## Spawn fields
 
 From `hs.spawn(id)` (source): `id`, `name`, `level`, `class`, `race`, `owner`, `guild`, `npc`, `corpse`, `x`, `y`,

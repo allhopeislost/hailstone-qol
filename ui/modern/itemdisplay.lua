@@ -506,12 +506,34 @@ local function itemSpell(plugin, data, enabled)
       fields = fields, other = other }
     spellPrepared[view.id] = entry
   end
-  -- The proc rate belongs to the item, not the spell, so it comes from the per-item view.
-  local rate = type(view.procRate) == "string" and view.procRate ~= "" and view.procRate or nil
-  return entry, rate
+  -- The proc details belong to the item, not the spell, so they come from the per-item view.
+  local proc = {
+    rate = type(view.procRate) == "string" and view.procRate ~= "" and view.procRate or nil,
+    level = type(view.procLevel) == "number" and view.procLevel or nil,
+    modifier = type(view.procRateModifier) == "number" and view.procRateModifier or nil,
+  }
+  return entry, proc
 end
 
-local function spellSection(entry, rate, s, width)
+-- MacroQuest's ItemDisplay proc line: "Procs at level N", red (its #FF4040) when the player is below it, then
+-- " (Proc rate modifier: N)" when the rate is not normal. The level text is blue otherwise, like the add-on's
+-- other extra details. The player's level is read per frame; unknown means not red.
+local PROC_LEVEL_LOW_COLOR = { 1, 0.25, 0.25, 1 }
+local function procLevelLine(plugin, proc)
+  local fn = plugin and plugin.player_level
+  local ok, playerLevel = false, nil
+  if type(fn) == "function" then ok, playerLevel = pcall(fn) end
+  local tooLow = ok and type(playerLevel) == "number" and proc.level > playerLevel
+  local levelText = ("Procs at level %d"):format(proc.level)
+  local c, x = tooLow and PROC_LEVEL_LOW_COLOR or SI.EXTRA_COLOR, SI.EXTRA_COLOR
+  ui.TextColored(c[1], c[2], c[3], c[4], levelText)
+  if proc.modifier then
+    ui.SameLine(0, 0)
+    ui.TextColored(x[1], x[2], x[3], x[4], (" (Proc rate modifier: %d)"):format(proc.modifier))
+  end
+end
+
+local function spellSection(entry, proc, plugin, s, width)
   W.Heading("Spell info")
   ui.PushFont(T.font.small)
   local pad = 8 * s
@@ -520,10 +542,13 @@ local function spellSection(entry, rate, s, width)
   ui.SetCursorScreenPos(x + pad, y + pad)
   ui.BeginGroup()
   SI.colored(entry.name, SI.EXTRA_COLOR)
-  -- "Proc rate: ..." already names the kind, so it replaces the "Proc" line instead of repeating it. Blue like
-  -- the other extra details the add-on adds (effect values, timing).
-  if rate then
-    SI.colored(rate, SI.EXTRA_COLOR)
+  -- A proc line already names the kind, so it replaces the "Proc" line instead of repeating it. With a level
+  -- (a client that sends procLevel) it is MacroQuest's line; with only a rate (an older client) "Proc rate: ...".
+  -- Blue like the other extra details the add-on adds (effect values, timing).
+  if proc and proc.level then
+    procLevelLine(plugin, proc)
+  elseif proc and proc.rate then
+    SI.colored(proc.rate, SI.EXTRA_COLOR)
   elseif entry.kind then
     SI.colored(entry.kind, C.muted)
   end
@@ -637,8 +662,8 @@ local function body(win, w, h, s)
     ui.TextWrapped(extra)
     ui.PopFont()
   end
-  local spell, rate = itemSpell(plugin, data, detailsOn)
-  if spell then spellSection(spell, rate, s, cw) end
+  local spell, proc = itemSpell(plugin, data, detailsOn)
+  if spell then spellSection(spell, proc, plugin, s, cw) end
   if type(data) == "table" then versionControls(win, data.id, plugin, s, cw) end
   ui.Dummy(0, 4 * s)
   ui.EndChild()

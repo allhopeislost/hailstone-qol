@@ -9,6 +9,7 @@ local now, width, invisibleClick, hovered, checkboxClick, tierClick = 10, 380, f
 local pluginAvailable, requestImpl = true, nil
 local versionsAvailable = true
 local spellInfoImpl, spellInfoCalls = nil, 0
+local playerLevel, textRed = nil, {}
 local frameCount, itemInfoOn = 0, true
 
 local color = {1, 1, 1, 1}
@@ -88,6 +89,7 @@ eq = {
         return require('core.info').item(record)
       end,
       request_item_preview = requestImpl,
+      player_level = function() return playerLevel end,
       item_spell_info = spellInfoImpl and function(record)
         spellInfoCalls = spellInfoCalls + 1
         return spellInfoImpl(record)
@@ -117,7 +119,10 @@ ui = {
   PopFont = function() end,
   PushTextWrapPos = function() end,
   PopTextWrapPos = function() end,
-  TextColored = function(_, _, _, _, text) colored[#colored + 1] = text end,
+  TextColored = function(r, g, _, _, text)
+    colored[#colored + 1] = text
+    textRed[text] = r == 1 and g < 0.5
+  end,
   BeginChild = function() end,
   EndChild = function() end,
   BeginGroup = function() end,
@@ -497,6 +502,29 @@ item(1, 2, 'Old Client Proc', 'desc')
 frame()
 assert(has(colored, 'Shared Proc') and not has(colored, 'Proc rate: +50%'))
 assert(line(colored, 'Proc'), 'without a rate the kind line stays')
+-- With a level (a client that sends procLevel): MacroQuest's line, the level red when the player is below it,
+-- the rate modifier only when it is not normal. Without the player's level the line is not red.
+load()
+spellInfoImpl = function(record)
+  return {id = 900, name = 'Level Proc', kind = 'Proc', metadata = '', effects = {},
+    procRate = 'Proc rate: +20%', procLevel = 46, procRateModifier = record.id == 1 and 20 or nil}
+end
+playerLevel = 50
+item(1, 1, 'Leveled Proc', 'desc')
+frame()
+assert(line(colored, 'Procs at level 46') and line(colored, ' (Proc rate modifier: 20)'))
+assert(not textRed['Procs at level 46'], 'high enough: not red')
+assert(not line(colored, 'Proc') and not has(colored, 'Proc rate: +20%'), 'one proc line')
+playerLevel = 40
+frame()
+assert(textRed['Procs at level 46'], 'below the level: red, read per frame')
+assert(not textRed[' (Proc rate modifier: 20)'], 'only the level text turns red')
+playerLevel = nil
+frame()
+assert(not textRed['Procs at level 46'], 'unknown player level: not red')
+item(1, 2, 'Normal Rate Proc', 'desc')
+frame()
+assert(line(colored, 'Procs at level 46') and not has(colored, 'Proc rate modifier'))
 -- A function that errors, or a plugin without it, shows nothing and does not fail.
 load()
 spellInfoImpl = function() error('broken') end

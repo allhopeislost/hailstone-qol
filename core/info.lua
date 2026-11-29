@@ -145,6 +145,24 @@ function M.item_proc_rate(item)
   return ('Proc rate: %+d%%'):format(rate)
 end
 
+-- The raw proc rate modifier, for the MacroQuest-style "(Proc rate modifier: N)" suffix: the valid,
+-- non-normal `procRate`, or nil (normal, missing or unusable).
+function M.item_proc_rate_modifier(item)
+  if not M.item_proc_rate(item) or item.procRate == PROC_RATE_NORMAL then return nil end
+  return item.procRate
+end
+
+-- The level the item's proc needs: the server does not fire it for a lower level. The record's
+-- `procLevel` is the proc block's required level (a byte); 0 reads as level 1, as MacroQuest shows
+-- it. A record without it (a client that does not send the field) or with an unusable value: nil.
+local PROC_LEVEL_MAX, PROC_LEVEL_LOWEST = 255, 1
+function M.item_proc_level(item)
+  if type(item) ~= 'table' then return nil end
+  local level = number(item.procLevel)
+  if not level or level % 1 ~= 0 or level < 0 or level > PROC_LEVEL_MAX then return nil end
+  return math.max(level, PROC_LEVEL_LOWEST)
+end
+
 function M.item(item)
   if type(item) ~= 'table' then return nil end
   local lines = {}

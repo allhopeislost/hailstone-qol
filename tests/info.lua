@@ -10,6 +10,16 @@ assert(info.item_proc_rate({}) == nil and info.item_proc_rate(nil) == nil)
 for _, bad in ipairs({'50', 1.5, -100, 4294967295, 0 / 0, math.huge, true}) do
   assert(info.item_proc_rate({procRate = bad}) == nil, tostring(bad))
 end
+assert(info.item_proc_rate_modifier({procRate = 20}) == 20)
+assert(info.item_proc_rate_modifier({procRate = 0}) == nil and info.item_proc_rate_modifier({}) == nil)
+assert(info.item_proc_rate_modifier({procRate = 4294967295}) == nil)
+
+-- Item proc level: 0 reads as 1 (as MacroQuest shows it); no field or an unusable value: nil.
+assert(info.item_proc_level({procLevel = 46}) == 46 and info.item_proc_level({procLevel = 0}) == 1)
+assert(info.item_proc_level({}) == nil and info.item_proc_level(nil) == nil)
+for _, bad in ipairs({'46', 4.5, -1, 256, 0 / 0, math.huge}) do
+  assert(info.item_proc_level({procLevel = bad}) == nil, tostring(bad))
+end
 
 -- Partial records remain useful when optional custom-client data is absent.
 local spell = {id = 7, name = 'Example', class_level = {255, 3}, timer_id = 4, cast_time = 1000,

@@ -725,3 +725,17 @@ Decision: when an item's proc has a rate line, the Spell info section shows `Pro
 `Proc` line stays as before.
 Why: ingame the section showed `Proc` and `Proc rate: normal` on two lines; the rate line already names the kind.
 Rules out: a second line repeating the kind.
+
+## D062 An item's proc shows its required level as MacroQuest does
+Status: Accepted
+Recorded: 2026-11-29
+Supersedes: D061 (the proc line's text when the client sends `procLevel`; the fallback stands)
+Decision: when the item record has `procLevel`, the Spell info section shows MacroQuest ItemDisplay's line in
+place of the `Proc` kind line: `Procs at level N`, then ` (Proc rate modifier: N)` only when the rate is not 0.
+Level 0 reads as 1. The level text is red (MacroQuest's `#FF4040`) when the player's level is below it, else
+the add-on's extra-detail blue; the modifier stays blue. The player's level comes from a new `player_level`
+plugin function (`hs.player().level`), read per frame; unknown means not red. A client with `procRate` but no
+`procLevel` keeps `Proc rate: ...`; one with neither keeps `Proc`.
+Why: EQEmu does not fire a proc for a player below its required level (`Proc.Level2`, zone/attack.cpp), so the
+level matters more than the rate; MacroQuest (src/plugins/itemdisplay/MQ2ItemDisplay.cpp) is the known format.
+Rules out: the caster level field (`level`) as the required level; the percentage wording when the level is known.
