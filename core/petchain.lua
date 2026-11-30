@@ -3,7 +3,7 @@
 -- living NPC on the list and sends the pets on it, so you do not have to select each one yourself.
 --
 -- Ported from the standalone petchain script into the QoL add-on. Differences: no own main loop (the tick comes
--- from the UI frame loop via the petchain_tick ui_function, throttled to TICK_MS here), the option lives in
+-- from the UI frame loop via the frame ui_function, throttled to TICK_MS here), the option lives in
 -- Options -> Plugins (pet_chain), and the /target wait is a pending state instead of a blocking mq.delay, so the
 -- tick never blocks a plugin call. A mob that is the last one on the list is never skipped for a
 -- minute, and the chain waits out the skip list instead of stopping while mobs remain.

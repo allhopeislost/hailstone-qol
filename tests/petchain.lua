@@ -81,7 +81,7 @@ assert(bound['/petchain'], '/petchain is bound')
 local menuHasPet
 for _, e in ipairs(menu) do if e[1] == 'Pet chain' and e[2] == '/petchain' then menuHasPet = true end end
 assert(menuHasPet, 'the Plugins menu entry Pet chain runs /petchain')
-assert(type(functions.petchain_tick) == 'function', 'petchain_tick is registered')
+assert(type(functions.frame) == 'function', 'the frame poll that ticks the chain is registered')
 assert(type(packets[0x0159]) == 'function' and type(packets[0x2b2d]) == 'function',
   'the outgoing pet-order and say packets are hooked')
 assert(type(packets[0x6517]) == 'function', 'the incoming death packet is hooked')
@@ -100,7 +100,7 @@ hs.xtarget = function(i) xtargetCalls = xtargetCalls + 1; return rawXtarget(i) e
 
 local function tick(dt)
   now = now + (dt or 300) -- default one 250 ms+ tick
-  functions.petchain_tick()
+  functions.frame()
 end
 
 -- an outgoing /pet attack (OP_PetCommands, cmd 2) starts the chain on your target
@@ -190,7 +190,7 @@ before = #commands
 local cmdfsBefore = #cmdfs
 tick(); tick()
 assert(#commands == before and #cmdfs == cmdfsBefore, 'nothing while the option is off')
-assert(functions.petchain_tick() == nil, 'the tick answers nil while off')
+assert(functions.frame() == 0, 'the frame poll still answers (no window open) while the chain is off')
 bound['/petchain']('status')
 assert(chats[#chats]:find('Options'), 'the command says where to turn it on: ' .. chats[#chats])
 

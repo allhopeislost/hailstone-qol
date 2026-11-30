@@ -239,52 +239,110 @@ local function unhashed(key)
   return key and (key:gsub('^#+', ''))
 end
 
+-- A spawn's keys depend only on its raw name, and a zone shows the same names at every refresh, so
+-- they are kept by raw name: {display = , raw = , base = }. `base` is the raw key without the digits
+-- the server appends. The memo starts again when it holds KEY_MEMO_MAX names.
+local KEY_MEMO_MAX = 4096
+local keyMemo, keyMemoCount = {}, 0
+
+local function computeKeys(spawn, raw)
+  local rawKey = unhashed(M.keyOf(raw))
+  return {
+    display = unhashed(M.keyOf(findwalk.displayName(spawn))),
+    raw = rawKey,
+    base = rawKey and (rawKey:gsub('%d+$', '')),
+  }
+end
+
+-- Only for a living NPC (npc == true, corpse falsy): its display name is the raw name cleaned one way.
+local function spawnKeys(spawn)
+  local raw = type(spawn.name) == 'string' and spawn.name or ''
+  if spawn.corpse then return computeKeys(spawn, raw) end -- a truthy non-true corpse keeps its digits
+  local keys = keyMemo[raw]
+  if not keys then
+    if keyMemoCount >= KEY_MEMO_MAX then keyMemo, keyMemoCount = {}, 0 end
+    keys = computeKeys(spawn, raw)
+    keyMemo[raw], keyMemoCount = keys, keyMemoCount + 1
+  end
+  return keys
+end
+
+-- The index of one refresh: the living NPCs and their keys side by side, and every distinct display
+-- key and raw base joined into one string (`haystack`) for matchInIndex's first check.
 local function buildSpawnIndex(spawns)
-  local index = {}
+  local index = {spawns = {}, keys = {}, n = 0, haystack = ''}
   if type(spawns) ~= 'table' then return index end
+  local parts, listed, n = {}, {}, 0
   for _, spawn in ipairs(spawns) do
     if type(spawn) == 'table' and spawn.npc == true and spawn.corpse ~= true then
-      index[#index + 1] = {
-        spawn = spawn,
-        displayKey = unhashed(M.keyOf(findwalk.displayName(spawn))),
-        rawKey = unhashed(M.keyOf(type(spawn.name) == 'string' and spawn.name or '')),
-      }
+      local keys = spawnKeys(spawn)
+      n = n + 1
+      index.spawns[n], index.keys[n] = spawn, keys
+      local display, base = keys.display, keys.base
+      if display and not listed[display] then
+        listed[display] = true
+        parts[#parts + 1] = display
+      end
+      if base and not listed[base] then
+        listed[base] = true
+        parts[#parts + 1] = base
+      end
     end
   end
+  index.n = n
+  index.haystack = table.concat(parts, '\n')
   return index
+end
+
+-- Whether any key can match at all. A match, exact or contained, has `target` or `spaced` inside a
+-- display key or a raw key. A needle without digits cannot reach into a raw key's trailing digits, so
+-- it then lies inside the raw base; one plain search of the joined keys answers for every spawn. That
+-- settles the usual case (the named is not up) without a scan. A needle with a digit is not judged
+-- here. A wrong "maybe" only costs the scan below.
+local function mayMatch(index, target, spaced)
+  if target:find('%d') then return true end
+  local haystack = index.haystack
+  if haystack:find(target, 1, true) then return true end
+  return spaced ~= target and haystack:find(spaced, 1, true) ~= nil
+end
+
+-- The nearest of `matches` to `me`; the first one when no distance is known.
+local function nearestOf(matches, me)
+  local best, nearest
+  for _, spawn in ipairs(matches) do
+    local d = distance(me, spawn)
+    if best == nil or (d ~= nil and (nearest == nil or d < nearest)) then
+      best, nearest = spawn, d
+    end
+  end
+  return best
 end
 
 -- Match a name against a prebuilt index, preserving matchSpawn's D029 rules verbatim:
 -- exact (displayKey/rawKey equals target or its underscore-to-space form) beats substring;
 -- a substring needs at least 3 spaced characters and a plain find; among matches the
 -- nearest to `me` wins, with the first entry as the fallback when no position is usable.
+local MIN_CONTAINED = 3
 local function matchInIndex(index, me, name)
   local target = M.keyOf(name)
   if not target then return nil end
   local spaced = (target:gsub('_', ' '))
+  if not mayMatch(index, target, spaced) then return nil end
+  local contained = #spaced >= MIN_CONTAINED
   local exact, substring = {}, {}
-  for _, entry in ipairs(index) do
-    local displayKey, rawKey = entry.displayKey, entry.rawKey
+  local spawns, allKeys = index.spawns, index.keys
+  for i = 1, index.n do
+    local keys = allKeys[i]
+    local displayKey, rawKey = keys.display, keys.raw
     if displayKey == target or displayKey == spaced or rawKey == target or rawKey == spaced then
-      exact[#exact + 1] = entry
-    elseif #spaced >= 3 and ((displayKey and displayKey:find(spaced, 1, true))
+      exact[#exact + 1] = spawns[i]
+    elseif contained and ((displayKey and displayKey:find(spaced, 1, true))
         or (rawKey and rawKey:find(spaced, 1, true))) then
-      substring[#substring + 1] = entry
+      substring[#substring + 1] = spawns[i]
     end
   end
-  local function bestOf(matches)
-    local best, nearest
-    for _, entry in ipairs(matches) do
-      local spawn = entry.spawn
-      local d = distance(me, spawn)
-      if best == nil or (d ~= nil and (nearest == nil or d < nearest)) then
-        best, nearest = spawn, d
-      end
-    end
-    return best
-  end
-  local best = bestOf(exact)
-  if best == nil then best = bestOf(substring) end
+  local best = nearestOf(exact, me)
+  if best == nil then best = nearestOf(substring, me) end
   return best
 end
 

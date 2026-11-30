@@ -124,6 +124,22 @@ assert(#find.rows({false, 5, {}, {id = 0}, {id = 1.5}}, me, {types = npc}) == 0)
 -- plain rows carry no sort helpers
 local plain = find.plain(find.rows(zone, me, {types = npc, sort = 'dist'}))
 assert(plain[1].sortKey == nil and plain[1].exact == nil and plain[1].id == 4)
+assert(plain[1].nameKey == nil, 'the lowercase sort name stays behind too')
+
+-- display names are kept by raw name: a living NPC loses its appended digits, a player or a corpse of the
+-- same raw name keeps them, in whatever order they are first seen and at every later refresh
+local sameRaw = {
+  {id = 2, name = 'Gnoll_01', npc = true, x = 1, y = 0, z = 0},
+  {id = 3, name = 'Gnoll_01', npc = false, x = 2, y = 0, z = 0},
+  {id = 4, name = 'Gnoll_01', npc = true, corpse = true, x = 3, y = 0, z = 0},
+}
+for _ = 1, 2 do
+  local seen = find.rows(sameRaw, me, {types = {npc = true, pc = true, corpse = true}, sort = 'dist'})
+  assert(seen[1].name == 'Gnoll ' and seen[2].name == 'Gnoll 01' and seen[3].name == 'Gnoll 01',
+    seen[1].name .. '|' .. seen[2].name .. '|' .. seen[3].name)
+end
+-- a search still reads the raw name and the role, not only the kept display name
+assert(ids(find.rows(sameRaw, me, {types = {npc = true}, text = 'gnoll_0'})) == '2', 'the raw name is searched')
 
 -- init.lua: the command, the menu entry and the window's functions
 local functions, bound, menu, commands, refuseCommands = {}, {}, {}, {}, false
@@ -163,8 +179,10 @@ state = functions.findwalk_state()
 assert(state.open and state.search == 'gnoll pup' and state.serial == 1, 'a search opens it with that text')
 bound['/findW']('gnoll')
 assert(functions.findwalk_state().open and functions.findwalk_state().serial == 2, 'a search never closes it')
+assert(functions.frame() == 1, 'the frame poll says the Find window is open')
 functions.findwalk_close()
 assert(functions.findwalk_state().open == false)
+assert(functions.frame() == 0, 'and closed')
 
 local result = functions.findwalk_rows({types = {npc = true}, sort = 'dist'})
 assert(result.total == 8 and #result.rows == 6 and result.has_role == true and result.rows[1].id == 4)
@@ -205,8 +223,10 @@ assert(options.findwalk and options.findwalk.label == 'Find window (/findW)' and
 refuseCommands = false
 bound['/findW']()
 assert(functions.findwalk_state().open == true)
+assert(functions.frame() == 1)
 options.findwalk.set(0)
 assert(options.findwalk.get() == 0)
+assert(functions.frame() == 0, 'turning it off closes the window in the frame poll too')
 assert(functions.findwalk_state().open == false, 'turning it off closes the window')
 assert(functions.findwalk_rows({types = {npc = true}}) == nil, 'no rows while it is off')
 local before2 = #commands

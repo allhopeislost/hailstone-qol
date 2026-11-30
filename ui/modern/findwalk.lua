@@ -56,6 +56,9 @@ local PANEL_H = 1 + 4 + HEAD_H + LIST_H + 1
 local CONTENT_H = SEARCH_H + GAP + CHECK_H + GAP + PANEL_H + GAP + STATUS_H + GAP + BUTTON_H
 local COL_ROLE, COL_LVL, COL_DIST, COL_GAP, ROW_PAD = 70, 40, 54, 10, 8
 
+-- The frame poll petchain.lua shares (the global qolFrameFlags) and this window's bit in its answer.
+local FRAME_FLAGS, FLAG_OPEN = "qolFrameFlags", 1
+
 -- Stable hit ids, built once at load instead of concatenating on every frame.
 local HEAD_HITS = { name = "##fwhname", role = "##fwhrole", level = "##fwhlevel", dist = "##fwhdist" }
 
@@ -270,8 +273,11 @@ local function body(cx, cy, w, h, s, qol)
 end
 
 ui.window("FindWalk", function()
-  local qol = eq.Plugin("script:qol")
-  local open = qol and eq.InGame() and qol.findwalk_state()
+  -- closed, by the frame poll: nothing to ask the plugin. Without the poll (petchain.lua did not load) ask as before.
+  local poll = rawget(_G, FRAME_FLAGS)
+  local closed = not eq.InGame() or (poll ~= nil and poll() & FLAG_OPEN == 0)
+  local qol = not closed and eq.Plugin("script:qol")
+  local open = qol and qol.findwalk_state()
   if type(open) ~= "table" or not open.open then
     state.wasOpen = false
     return

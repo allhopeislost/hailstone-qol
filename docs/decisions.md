@@ -758,3 +758,35 @@ Decision: the effect list also skips SPA 446-449 (A/B/C/D Stacker), SPA 39 (Twin
 Why: like the stacking commands they are internal stacking or helper data; as flag rows they showed a bare name
 that tells the player nothing. SPA 425 (Display) stays until a real spell shows what it does.
 Rules out: hiding SPA 436 (Beneficial Count Down Hold), which the player does notice; a new option.
+
+## D065 Closed windows share one call a frame; reads follow what can change
+Status: Accepted
+Recorded: 2026-11-30
+Clarifies: D040, D053
+Supersedes: D036 (only the `petchain_tick` function name), D035 (only the 0.5 s between two reads of the named tracker)
+Decision:
+- `ui/modern/petchain.lua` calls the plugin function `frame()` once a frame and shares the answer with the other
+  window scripts through the global `qolFrameFlags`. `frame()` ticks the pet chain and answers which windows are
+  open as bit flags (1 Find, 2 Named, 4 the Named editor). A closed window asks the plugin nothing; an open one
+  asks for its state as before. Without the shared poll a window asks for its state every frame, as it did.
+- The named tracker reads its list every second instead of every half second. The zone picker's entries are
+  read again only when the zone the player is in changes (`named_list` answers it as `here`), and a selected
+  name's drops only when the selection, the zone or the list of names changes. `named_list` reads the spawn list
+  only for the zone the player is in.
+- Matching a named against the spawns first asks one joined string of all display keys and raw-name bases
+  whether the name can match at all; only then does it scan. Spawn keys and FindWalk's display names are kept by
+  raw name (at most 4096, then the memo starts again). The answers are the same as the plain scan's.
+- The nameplate suffix is kept by level, class and the two switches (at most 4096). A nameplate or map hook whose
+  options are off is taken out of the hook table, so the client makes no call for it; the hooks keep their own
+  option checks.
+Why: measured with the add-on's code behind the client's bridge code in a test harness (400 and 1000 spawns), not
+in game. Four closed windows cost 7.7 µs and 4 KB of garbage a frame, now 1.2 µs and 0.2 KB. A named refresh cost
+2.6 ms / 6.0 ms and is 0.6 ms / 1.2 ms. The drops of a selected name were read every frame (the dirty flag was
+never cleared): 43 µs a frame, now 2.4 µs. A nameplate cost 0.79 µs and is 0.58 µs. A FindWalk refresh cost
+1.8 ms / 4.7 ms and is 1.4 ms / 3.7 ms: most of what is left is the client's spawn list and the rows crossing to
+the window.
+Accepted behaviour change: a named that comes up, and its distance, can show up to a second later instead of
+half a second.
+Rules out: the add-on drawing the map's NPC marks itself (it would rebuild the client's colours, labels and
+hover); performance options; caching positions. The cost of the map marks (a new spawn record for every spawn
+every frame) is the client's and is not changed here.

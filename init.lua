@@ -27,6 +27,10 @@ local features = {
   {name = 'pet_chain', label = 'Pet chain (/petchain)'},
 }
 
+-- Puts the nameplate and map hooks in or out of the hook table after an option changed; defined with
+-- the hooks at the end of this file, and absent on a client without hs.hooks.
+local syncHooks
+
 if hs.option then
   for _, feature in ipairs(features) do
     local name = feature.name
@@ -36,7 +40,10 @@ if hs.option then
       min = 0,
       max = 1,
       get = function() return settings.get(name) and 1 or 0 end,
-      set = function(value) settings.set(name, value == 1) end,
+      set = function(value)
+        settings.set(name, value == 1)
+        if syncHooks then syncHooks() end
+      end,
     }
   end
 end
@@ -308,14 +315,18 @@ hs.ui_function('named_list', function(zoneShort)
   zoneShort = zoneShort:lower()
   if zoneShort == '' or #zoneShort > named.MAX_ZONE then return nil end
   local currentShort = currentZoneShort()
-  -- rows exist outside a zone too; only there does anything spawn
-  local spawns = type(hs.spawns) == 'function' and hs.spawns() or nil
-  local me
-  if currentShort and type(hs.spawn) == 'function' then
-    local player = hs.player()
-    if type(player) == 'table' and positiveInteger(player.spawn_id) then
-      me = hs.spawn(player.spawn_id)
-      if type(me) == 'table' then me.id = player.spawn_id else me = nil end
+  -- rows exist for every zone, but only the zone the player is in has anything up: the spawn list
+  -- (a record for every spawn in the zone) and the player's place are read for that zone alone
+  local listedIsCurrent = currentShort ~= nil and zoneShort == currentShort
+  local spawns, me
+  if listedIsCurrent then
+    spawns = type(hs.spawns) == 'function' and hs.spawns() or nil
+    if type(hs.spawn) == 'function' then
+      local player = hs.player()
+      if type(player) == 'table' and positiveInteger(player.spawn_id) then
+        me = hs.spawn(player.spawn_id)
+        if type(me) == 'table' then me.id = player.spawn_id else me = nil end
+      end
     end
   end
   local result = named.rows(namedData, spawns, me, currentShort, zoneShort,
@@ -339,7 +350,8 @@ hs.ui_function('named_list', function(zoneShort)
   return {
     zone = zoneShort,
     long = long,
-    current = currentShort ~= nil and zoneShort == currentShort,
+    current = listedIsCurrent,
+    here = currentShort, -- the zone the player is in: named_zones() lists it first
     rows = result.rows,
   }
 end)
@@ -481,7 +493,7 @@ end)
 
 -- Pet chain (core/petchain.lua, ported from the standalone petchain script): after a pet attack order, keep
 -- sending the pets down the extended target list. It watches the outgoing pet orders with hs.on_packet (needs
--- the packets capability); its tick comes from the UI frame loop via petchain_tick, throttled inside.
+-- the packets capability); its tick comes from the UI frame loop via frame() below, throttled inside.
 local petchain = require('core.petchain')
 local pet = petchain.attach(mq, hs, {
   enabled = function() return settings.get('pet_chain') end,
@@ -496,10 +508,17 @@ pcall(mq.bind, '/petchain', function(arg)
 end)
 pcall(hs.menu, 'Pet chain', '/petchain')
 
--- Called every UI frame; the module throttles itself to its tick rate. Nil while the option is off.
-hs.ui_function('petchain_tick', function()
+-- The one call the window scripts make every frame (ui/modern/petchain.lua shares it between them):
+-- it ticks the pet chain, which throttles itself to its tick rate, and says which QoL windows are open
+-- as bit flags. A closed window then costs no call of its own; an open one asks for its state as before.
+-- An option that is off closes its windows here, as findwalk_state and named_state do.
+local FRAME_FIND, FRAME_NAMED, FRAME_NAMED_EDIT = 1, 2, 4
+hs.ui_function('frame', function()
   pet.tick()
-  return nil
+  if not settings.get('findwalk') then findWalkState.open = false end
+  if not settings.get('named_tracker') then namedState.open, namedState.edit = false, false end
+  return (findWalkState.open and FRAME_FIND or 0) + (namedState.open and FRAME_NAMED or 0)
+    + (namedState.edit and FRAME_NAMED_EDIT or 0)
 end)
 
 -- A living NPC's class short name, or nil when the client sends no playable class id.
@@ -515,8 +534,8 @@ local function isServiceNpc(spawn)
 end
 
 -- The nameplate/target suffix: "[12]", "[WAR]" or "[12 WAR]", and "" when neither shows.
--- Built from two locals instead of a per-call parts table: the nameplate hook runs per spawn.
-local function detail(spawn, level, class)
+-- Built from two locals instead of a per-call parts table.
+local function buildDetail(spawn, level, class)
   local levelText
   if level and type(spawn.level) == 'number' and spawn.level > 0 and not isServiceNpc(spawn) then
     levelText = tostring(spawn.level)
@@ -526,6 +545,37 @@ local function detail(spawn, level, class)
   if not name then return ' [' .. levelText .. ']' end
   if not levelText then return ' [' .. name .. ']' end
   return ' [' .. levelText .. ' ' .. name .. ']'
+end
+
+-- The suffix depends only on the spawn's level and class and on the two switches, and the nameplate hook
+-- asks for it for every plate every frame. It is therefore kept for whole-number levels and classes, as
+-- suffixes[switches][level][class]; any other record (no class, a fractional level) is built each time.
+-- The memo starts again when it holds SUFFIX_MEMO_MAX suffixes.
+local SUFFIX_MEMO_MAX = 4096
+local suffixes, suffixCount = {{}, {}, {}, {}}, 0
+
+local function detail(spawn, level, class)
+  local spawnLevel, spawnClass = spawn.level, spawn.class
+  if math.type(spawnLevel) ~= 'integer' or math.type(spawnClass) ~= 'integer' then
+    return buildDetail(spawn, level, class)
+  end
+  local switches = (level and 1 or 0) + (class and 2 or 0) + 1 -- 1 to 4: which of the two switches are on
+  local byLevel = suffixes[switches]
+  local byClass = byLevel[spawnLevel]
+  local suffix = byClass and byClass[spawnClass]
+  if not suffix then
+    if suffixCount >= SUFFIX_MEMO_MAX then
+      suffixes, suffixCount = {{}, {}, {}, {}}, 0
+      byLevel, byClass = suffixes[switches], nil
+    end
+    if not byClass then
+      byClass = {}
+      byLevel[spawnLevel] = byClass
+    end
+    suffix = buildDetail(spawn, level, class)
+    byClass[spawnClass], suffixCount = suffix, suffixCount + 1
+  end
+  return suffix
 end
 
 hs.ui_function('item_info', function(item)
@@ -561,22 +611,36 @@ end)
 
 -- Supported custom clients supply nameplate text and map spawn data to these hooks.
 if hs.hooks then
-  hs.hooks{
-    nameplate = function(spawn, text)
-      if not spawn or not spawn.npc or spawn.corpse or type(text) ~= 'string' then return nil end
-      local suffix = detail(spawn, settings.get('target_level'), settings.get('npc_class'))
-      if suffix == '' then return nil end
-      return text .. suffix
-    end,
-    -- The client asks about every spawn it does not draw itself; only living NPCs get a mark.
-    map_spawn = function(spawn)
-      if not settings.get('map_npcs') then return nil end
-      if not spawn or not spawn.npc or spawn.corpse then return nil end
-      local name = spawn.name
-      if type(name) == 'string' and name:lower():find("'s corpse$") then return nil end
-      return true
-    end,
-  }
+  local function nameplateHook(spawn, text)
+    if not spawn or not spawn.npc or spawn.corpse or type(text) ~= 'string' then return nil end
+    local suffix = detail(spawn, settings.get('target_level'), settings.get('npc_class'))
+    if suffix == '' then return nil end
+    return text .. suffix
+  end
+
+  -- "'s corpse" at the end of a name, in any letter case, without making a lowercase copy of every name.
+  local CORPSE_NAME = "'[sS] [cC][oO][rR][pP][sS][eE]$"
+
+  -- The client asks about every spawn it does not draw itself; only living NPCs get a mark.
+  local function mapSpawnHook(spawn)
+    if not settings.get('map_npcs') then return nil end
+    if not spawn or not spawn.npc or spawn.corpse then return nil end
+    local name = spawn.name
+    if type(name) == 'string' and name:find(CORPSE_NAME) then return nil end
+    return true
+  end
+
+  -- The client runs a hook for every name plate and every map spawn each frame, and builds the spawn
+  -- record for it first. A hook whose options are off is therefore taken out of the table the client
+  -- reads, so that call is not made at all. The hooks keep their own option checks as well.
+  local hooks = {}
+  function syncHooks()
+    local plates = settings.get('target_level') or settings.get('npc_class')
+    hooks.nameplate = plates and nameplateHook or nil
+    hooks.map_spawn = settings.get('map_npcs') and mapSpawnHook or nil
+  end
+  syncHooks()
+  hs.hooks(hooks)
 end
 
 function projectTriune(server)

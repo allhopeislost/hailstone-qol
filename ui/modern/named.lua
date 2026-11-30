@@ -11,7 +11,10 @@ local C = T.color
 
 local WINDOW = "NamedWnd" -- the tracker dialog
 local EDIT_WINDOW = "NamedEditWnd" -- the list editor dialog
-local REFRESH = 0.5 -- seconds between two reads of the zone
+local REFRESH = 1 -- seconds between two reads of the zone by the tracker
+local EDIT_REFRESH = 0.5 -- seconds between two reads of the tracked names by the editor
+-- The frame poll petchain.lua shares (the global qolFrameFlags) and these windows' bits in its answer.
+local FRAME_FLAGS, FLAG_TRACKER, FLAG_EDITOR = "qolFrameFlags", 2, 4
 local BLINK_S = 3 -- a row blinks this long when its named comes up (not seen -> seen)
 
 -- Esc closes these windows. The client's lib/escape.lua reads hud.esc.<screen> in the pack's settings, which a
@@ -90,7 +93,7 @@ local state = {
   drops = nil, dropsFor = nil, -- named_drops for the selected name (only while it is still the same one)
   error = nil,
   barW = 0,
-  fetchedAt = nil, dropsAt = nil, dirty = true, dropsDirty = true, serial = nil, scrollTop = false, wasOpen = false,
+  fetchedAt = nil, dirty = true, dropsDirty = true, serial = nil, scrollTop = false, wasOpen = false,
   split = nil, -- the divider between the named list and the drops list (design px), from named_split() once
   blink = {}, -- row name -> time its named first showed up (not seen -> seen), for the blink highlight
   wasSpawned = {}, -- row name -> whether it was up at the last read
@@ -103,16 +106,20 @@ local function chanceText(chance)
   return string.format("%g%%", chance)
 end
 
--- The zone's entries, the tracked list and the rows, at most every REFRESH seconds.
+-- The tracked list and the rows, at most every REFRESH seconds. The zone picker's entries only change with the
+-- zone the player is in (it is listed first), so they are read again when that changes, or when there is no
+-- list to tell it from.
 local function fetchList(qol)
-  local zones = qol.named_zones()
-  if type(zones) == "table" then state.zones = zones end
   if state.split == nil then -- the saved divider, fetched once (our own drags keep the local value)
     local sp = qol.named_split()
     if type(sp) == "number" then state.split = sp end
   end
   local result = qol.named_list(state.zone)
   state.fetchedAt, state.dirty = ui.GetTime(), false
+  if type(result) ~= "table" or state.zones == nil or state.zones.current ~= result.here then
+    local zones = qol.named_zones()
+    if type(zones) == "table" then state.zones = zones end
+  end
   if type(result) ~= "table" then return end
   state.list = result
   if state.zone == nil then state.zone = result.zone end -- the zone asked for, here the current one, resolved once
@@ -144,8 +151,10 @@ local function fetchList(qol)
   end
 end
 
+-- The selected name's drops. They are fixed data for a name, so they are read when the selection, the zone or the
+-- list of names changes (dropsDirty), not on a timer.
 local function fetchDrops(qol)
-  state.dropsAt = ui.GetTime()
+  state.dropsDirty = false
   local name = state.selected
   if not name or not state.zone then state.drops, state.dropsFor = nil, nil return end
   local result = qol.named_drops(state.zone, name)
@@ -544,10 +553,21 @@ end
 
 -- ---------------------------------------------------------------- the windows
 
-ui.window("NamedTracker", function()
+-- named_state() and the plugin, or nil when the frame poll says the window with this bit is closed: nothing is
+-- asked of the plugin then. Without the poll (petchain.lua did not load) the state is asked for as before.
+local function openState(bit)
+  if not eq.InGame() then return nil end
+  local poll = rawget(_G, FRAME_FLAGS)
+  if poll ~= nil and poll() & bit == 0 then return nil end
   local qol = eq.Plugin("script:qol")
-  local open = qol and eq.InGame() and qol.named_state()
-  if type(open) ~= "table" or not open.open then
+  local open = qol and qol.named_state()
+  if type(open) ~= "table" then return nil end
+  return open, qol
+end
+
+ui.window("NamedTracker", function()
+  local open, qol = openState(FLAG_TRACKER)
+  if not open or not open.open then
     state.wasOpen = false
     return
   end
@@ -556,14 +576,11 @@ ui.window("NamedTracker", function()
     state.serial, state.zone = open.serial, open.zone
     state.dirty, state.scrollTop, state.dropsDirty = true, true, true
     state.selected, state.selectedName, state.drops, state.dropsFor, state.error = nil, nil, nil, nil, nil
-    state.fetchedAt, state.dropsAt = nil, nil
+    state.fetchedAt = nil
     state.blink, state.wasSpawned = {}, {} -- no blinking for a zone we just switched to
   end
-  if state.dirty or not state.fetchedAt or ui.GetTime() - state.fetchedAt >= REFRESH then
-    fetchList(qol)
-    state.dropsDirty = true
-  end
-  if state.dropsDirty or not state.dropsAt or ui.GetTime() - state.dropsAt >= REFRESH then fetchDrops(qol) end
+  if state.dirty or not state.fetchedAt or ui.GetTime() - state.fetchedAt >= REFRESH then fetchList(qol) end
+  if state.dropsDirty then fetchDrops(qol) end
   hud.Dialog(WINDOW, "Named", {
     shown = true,
     keepTitle = true,
@@ -578,9 +595,8 @@ ui.window("NamedTracker", function()
 end)
 
 ui.window("NamedEdit", function()
-  local qol = eq.Plugin("script:qol")
-  local open = qol and eq.InGame() and qol.named_state()
-  if type(open) ~= "table" or open.edit ~= true then
+  local open, qol = openState(FLAG_EDITOR)
+  if not open or open.edit ~= true then
     edit.wasOpen = false
     return
   end
@@ -594,7 +610,7 @@ ui.window("NamedEdit", function()
     edit.wasOpen, edit.zone = true, zone
     edit.fetchedAt, edit.error = nil, nil
   end
-  if not edit.fetchedAt or ui.GetTime() - edit.fetchedAt >= REFRESH then fetchEdit(qol) end
+  if not edit.fetchedAt or ui.GetTime() - edit.fetchedAt >= EDIT_REFRESH then fetchEdit(qol) end
   hud.Dialog(EDIT_WINDOW, "Named list - " .. edit.zone, {
     shown = true,
     keepTitle = true,

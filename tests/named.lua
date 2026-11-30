@@ -180,6 +180,84 @@ local exactRow = rowOf(named.rows(rowData, exactSpawns, me, 'guk', 'guk', { 'fre
 assert(exactRow and exactRow.spawned == true and exactRow.id == 21 and exactRow.dist == 50,
   'an exact match wins over a nearer substring match: ' .. tostring(exactRow and exactRow.id))
 
+-- The index answers "nothing can match" from one joined string of keys before it scans. That shortcut must
+-- never change an answer, so matchSpawn is compared with the plain scan it replaced, written out here as the
+-- reference: over names with appended digits, '#' prefixes, upper case, corpses, players and repeated names,
+-- for needles that are exact, contained, shorter than three characters, with digits and with underscores.
+local function referenceMatch(spawns, at, name)
+  local function unhashed(key) return key and (key:gsub('^#+', '')) end
+  local function display(spawn)
+    local raw = type(spawn.name) == 'string' and spawn.name or ''
+    if spawn.npc and not spawn.corpse then raw = raw:gsub('%d+$', '') end
+    return (raw:gsub('_', ' '))
+  end
+  local function distanceTo(spawn)
+    if not at then return nil end
+    return math.sqrt((at.x - spawn.x) ^ 2 + (at.y - spawn.y) ^ 2 + (at.z - spawn.z) ^ 2)
+  end
+  local target = named.keyOf(name)
+  if not target then return nil end
+  local spaced = (target:gsub('_', ' '))
+  local exact, substring = {}, {}
+  for _, spawn in ipairs(spawns) do
+    if spawn.npc == true and spawn.corpse ~= true then
+      local displayKey = unhashed(named.keyOf(display(spawn)))
+      local rawKey = unhashed(named.keyOf(type(spawn.name) == 'string' and spawn.name or ''))
+      if displayKey == target or displayKey == spaced or rawKey == target or rawKey == spaced then
+        exact[#exact + 1] = spawn
+      elseif #spaced >= 3 and ((displayKey and displayKey:find(spaced, 1, true))
+          or (rawKey and rawKey:find(spaced, 1, true))) then
+        substring[#substring + 1] = spawn
+      end
+    end
+  end
+  local function bestOf(matches)
+    local best, nearest
+    for _, spawn in ipairs(matches) do
+      local d = distanceTo(spawn)
+      if best == nil or (d ~= nil and (nearest == nil or d < nearest)) then best, nearest = spawn, d end
+    end
+    return best
+  end
+  return bestOf(exact) or bestOf(substring)
+end
+
+local MATCH_NAMES = {'a_frenzied_ghoul', '#The_Ghoul_Lord', 'a_rat', 'Guard_7_of_Guk', 'x9', '##an_evil_eye',
+  'ghoul', 'a_ghoul_knight', '12', 'Frenzied', 'a', ''}
+local MATCH_SUFFIXES = {'', '00', '01', '17', '_2'}
+local MATCH_NEEDLES = {'a_frenzied_ghoul', 'a frenzied ghoul', 'frenzied', 'FRENZIED', 'the ghoul lord',
+  'The_Ghoul_Lord', '#the_ghoul_lord', 'ghoul', 'gh', 'a', 'rat', 'a_rat01', 'rat01', 'rat 01', '7', 'guard 7',
+  'guard_7_of_guk', 'x9', '9', '12', '1217', 'evil eye', 'an_evil_eye', 'eye0', 'knight', 'nobody here',
+  'ghoul\na', ' ghoul ', '_', '0', 'l01', 'ghoul_knight17', 'of guk_2'}
+math.randomseed(20261130)
+local MATCH_ROUNDS, MATCH_SPAWNS = 40, 30
+for round = 1, MATCH_ROUNDS do
+  local spawns = {}
+  for id = 1, MATCH_SPAWNS do
+    local name = MATCH_NAMES[math.random(#MATCH_NAMES)] .. MATCH_SUFFIXES[math.random(#MATCH_SUFFIXES)]
+    local roll = math.random(10)
+    spawns[id] = { id = id, name = name, npc = roll > 1, corpse = roll == 2 or nil,
+      x = math.random(-100, 100), y = math.random(-100, 100), z = 0 }
+  end
+  local at = round % 4 ~= 0 and { x = 0, y = 0, z = 0 } or nil -- every fourth round without a position
+  for _, needle in ipairs(MATCH_NEEDLES) do
+    local got, want = named.matchSpawn(spawns, at, needle), referenceMatch(spawns, at, needle)
+    assert(got == want, ('round %d, needle %q: spawn %s, the plain scan says %s'):format(round, needle,
+      tostring(got and got.id), tostring(want and want.id)))
+  end
+end
+-- The keys kept by raw name are a living NPC's. A truthy-but-not-true corpse of the same raw name keeps its
+-- digits, so "a rat" is only contained in it, and the exact but farther spawn wins.
+local living = { { id = 2, name = 'a_rat01', npc = true, x = 1, y = 0, z = 0 } }
+assert(named.matchSpawn(living, me, 'a rat').id == 2, 'a living NPC loses its digits')
+local oddCorpse = {
+  { id = 1, name = 'a_rat01', npc = true, corpse = 1, x = 1, y = 0, z = 0 }, -- contained only, near
+  { id = 3, name = 'a_rat', npc = true, x = 50, y = 0, z = 0 }, -- exact, far
+}
+assert(named.matchSpawn(oddCorpse, me, 'a rat').id == 3, 'the kept keys of the living NPC are not the corpse\'s')
+assert(named.matchSpawn(oddCorpse, me, 'a rat01').id == 1, 'the corpse matches with its digits')
+assert(named.matchSpawn(living, me, 'a rat').id == 2, 'and the living NPC still matches without them')
+
 print('named helpers ok')
 
 -- ---------------------------------------------------------------- the generated data
@@ -332,6 +410,7 @@ print('named store ok')
 
 -- ---------------------------------------------------------------- init.lua wiring
 local functions, bound, menu, commands, chats, inspected, options = {}, {}, {}, {}, {}, {}, {}
+local spawnReads = 0 -- how often the whole spawn list was read
 local player = { spawn_id = 1, in_zone = true, zone_id = 66 }
 local zoneSpawns = {
   { id = 1, name = 'Me', npc = false, x = 0, y = 0, z = 0 },
@@ -344,7 +423,10 @@ local hs = {
   menu = function(label, command) menu[#menu + 1] = { label, command } end,
   chat = function(text) chats[#chats + 1] = text end,
   player = function() return player end,
-  spawns = function() return zoneSpawns end,
+  spawns = function()
+    spawnReads = spawnReads + 1
+    return zoneSpawns
+  end,
   spawn = function(id) for _, s in ipairs(zoneSpawns) do if s.id == id then return s end end end,
   zone_name = function(id) if id == 66 then return 'gukbottom' end end,
   server = function() return { world = 'Project Triune' } end,
@@ -408,6 +490,7 @@ assert(zonesResult.zones[1].long == 'The Ruins of Old Guk')
 -- the list of one zone: data named plus custom tracked, spawned only in the current zone
 local list = functions.named_list('gukbottom')
 assert(list.zone == 'gukbottom' and list.current == true and list.long == 'The Ruins of Old Guk')
+assert(list.here == 'gukbottom', 'the list says which zone the player is in')
 local frenziedRow = rowOf(list.rows, 'a frenzied ghoul')
 assert(frenziedRow and frenziedRow.spawned == true and frenziedRow.id == 2 and frenziedRow.dist == 30,
   'a frenzied ghoul is up, at 30')
@@ -419,13 +502,19 @@ for short in pairs(file.zones) do
   if short ~= 'gukbottom' then otherZone = short break end
 end
 assert(otherZone, 'there is another zone with named')
+local readsBefore = spawnReads
 list = functions.named_list(otherZone)
 assert(list.current == false and list.long ~= nil)
+assert(list.here == 'gukbottom', 'another zone listed: still the zone the player is in')
+assert(spawnReads == readsBefore, 'the spawn list is not read for a zone the player is not in')
+functions.named_list('gukbottom')
+assert(spawnReads == readsBefore + 1, 'and once for the zone the player is in')
 for _, row in ipairs(list.rows) do assert(row.spawned == false and row.id == nil, 'nothing spawns elsewhere') end
 assert(functions.named_list(5) == nil and functions.named_list('') == nil
   and functions.named_list(string.rep('a', 40)) == nil, 'a bad zone argument answers nothing')
 player.in_zone = false
 assert(functions.named_list('gukbottom').rows[1].spawned == false, 'outside a zone nothing is up')
+assert(functions.named_list('gukbottom').here == nil, 'and there is no zone the player is in')
 assert(functions.named_zones().current == nil, 'no current zone outside a zone')
 player.in_zone = true
 
@@ -517,6 +606,23 @@ assert(readded.ok == true, 'adding a hidden name works again')
 list = functions.named_list('gukbottom')
 local back = rowOf(list.rows, 'a frenzied ghoul')
 assert(back ~= nil and back.tracked == true, 'adding it again brings the row back, tracked')
+
+-- the frame poll: one number for all window scripts, 2 the tracker, 4 its editor (1 is the Find window)
+functions.named_close()
+functions.named_edit_set(false)
+assert(functions.frame() == 0, 'nothing open')
+bound['/named']()
+assert(functions.frame() == 2, 'the tracker is open')
+functions.named_edit_set(true)
+assert(functions.frame() == 6, 'the tracker and its editor are open')
+functions.named_close()
+assert(functions.frame() == 4, 'the editor alone')
+bound['/named']()
+options.named_tracker.set(0)
+assert(functions.frame() == 0, 'the option off closes both windows in the poll too')
+options.named_tracker.set(1)
+bound['/named']()
+functions.named_edit_set(true)
 
 -- the option off: the windows close, every function answers nothing, the command says where to enable it
 options.named_tracker.set(0)

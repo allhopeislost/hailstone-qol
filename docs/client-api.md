@@ -70,6 +70,22 @@ before accessing per-ID caches. Missing, failing or malformed results hide addit
 `spell_info` and `spell_view` follow `spell_info`; `item_info` and `item_spell_info` follow only `item_info`.
 The custom `eq.DisplaySpellId(instance)` / `eq.DisplayItemData(instance)` routes remain unchanged.
 
+### Frame poll (add-on API)
+
+`eq.Plugin('script:qol').frame()` is registered through `hs.ui_function` by this add-on. It ticks the pet chain
+and returns which QoL windows are open as an integer of bit flags: 1 Find, 2 Named, 4 the Named editor. An option
+that is off closes its windows in the same call. `ui/modern/petchain.lua` calls it at most once a rendered frame
+(`ui.GetFrameCount`), in game only, and publishes the answer as the function `qolFrameFlags` in the add-on's UI
+globals; the window scripts of one add-on folder share those globals (reference client `ui/lua/lua_host.cpp`,
+`make_env`). The object `eq.Plugin` returns only names the plugin, so the `frame` function taken from it is kept;
+a call to a stopped plugin returns nil, which counts as nothing open.
+
+`hs.hooks{...}` keeps a reference to the table it is given and reads the hook from it at every call (reference
+client `mq/lua_hailstone.cpp`, `l_hooks` and `LuaExtension::hook`). The add-on therefore takes the `nameplate` and
+`map_spawn` entries out of its table while their options are off, and the client then builds no spawn record for
+them. Unverified against the custom client: if a client copied the table instead, the entries would stay and
+the hooks' own option checks still answer nil.
+
 ## `hs.spell(id)` fields
 
 The reference source returns only: `id`, `name`, `class_level`, `timer_id`, `cast_time`, `recovery_time`,

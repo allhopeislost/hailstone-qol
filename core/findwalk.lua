@@ -77,55 +77,88 @@ function M.nextSort(sort, desc, clicked)
   return clicked, false
 end
 
--- Whether `a` comes before `b`. Rows without the sorted value (no role, no level, no distance) always come last;
--- ties fall back to distance, then name, then id, so the order never jumps between refreshes.
-local function before(a, b, key, desc)
-  local x, y = a.sortKey[key], b.sortKey[key]
-  if x ~= y then
-    if x == nil then return false end
-    if y == nil then return true end
-    if desc then return x > y end
-    return x < y
+-- The row field each column sorts on. `nameKey` is the lowercase name and `exact` the unrounded distance.
+local SORT_FIELD = {name = 'nameKey', role = 'role', level = 'level', dist = 'exact'}
+
+-- The order of the rows on `field`. Rows without the sorted value (no role, no level, no distance) always come
+-- last; ties fall back to distance, then name, then id, so the order never jumps between refreshes.
+local function ordering(field, desc)
+  return function(a, b)
+    local x, y = a[field], b[field]
+    if x ~= y then
+      if x == nil then return false end
+      if y == nil then return true end
+      if desc then return x > y end
+      return x < y
+    end
+    local da, db = a.exact, b.exact
+    if da ~= db then
+      if da == nil then return false end
+      if db == nil then return true end
+      return da < db
+    end
+    if a.nameKey ~= b.nameKey then return a.nameKey < b.nameKey end
+    return a.id < b.id
   end
-  local da, db = a.exact, b.exact
-  if da ~= db then
-    if da == nil then return false end
-    if db == nil then return true end
-    return da < db
+end
+
+-- A spawn's display name and its lowercase form depend only on its raw name and on whether its digits are
+-- stripped (a living NPC), and a zone shows the same names at every refresh, so they are kept by raw name.
+-- The memo starts again when it holds NAME_MEMO_MAX names.
+local NAME_MEMO_MAX = 4096
+local strippedNames, plainNames, nameMemoCount = {}, {}, 0
+
+local function displayNames(spawn)
+  local raw = type(spawn.name) == 'string' and spawn.name or ''
+  local memo = (spawn.npc and not spawn.corpse) and strippedNames or plainNames
+  local entry = memo[raw]
+  if not entry then
+    if nameMemoCount >= NAME_MEMO_MAX then
+      strippedNames, plainNames, nameMemoCount = {}, {}, 0
+      memo = (spawn.npc and not spawn.corpse) and strippedNames or plainNames
+    end
+    local name = M.displayName(spawn)
+    entry = {name, name:lower()}
+    memo[raw], nameMemoCount = entry, nameMemoCount + 1
   end
-  if a.sortKey.name ~= b.sortKey.name then return a.sortKey.name < b.sortKey.name end
-  return a.id < b.id
+  return entry[1], entry[2]
 end
 
 -- The rows to list, sorted, and how many spawns there were before filtering. `me` is the player's spawn record.
--- Each row: id, name, kind, role, trains, level (nil for roles and unknown levels), dist (whole number or nil).
+-- Each row: id, name, kind, role, trains, level (nil for roles and unknown levels), dist (whole number or nil);
+-- `exact` and `nameKey` are for the sort and do not cross to the window (M.plain).
 function M.rows(spawns, me, rawQuery)
   local query = M.query(rawQuery)
   local rows, total = {}, 0
   if type(spawns) ~= 'table' then return rows, total end
+  local types, text = query.types, query.text
+  local searching = text ~= ''
   for _, spawn in ipairs(spawns) do
     if type(spawn) == 'table' and integer(spawn.id) and spawn.id > 0 and not (me and spawn.id == me.id) then
       total = total + 1
       local kind = M.kind(spawn)
-      if query.types[kind] then
+      if types[kind] then
         local role, trains
         if kind == 'npc' then role, trains = M.role(spawn.class) end
-        local name = M.displayName(spawn)
-        local haystack = (name .. '\n' .. (type(spawn.name) == 'string' and spawn.name or '')
-          .. '\n' .. (role or '')):lower()
-        if query.text == '' or haystack:find(query.text, 1, true) then
+        local name, nameKey = displayNames(spawn)
+        local listed = true
+        if searching then
+          local haystack = (name .. '\n' .. (type(spawn.name) == 'string' and spawn.name or '')
+            .. '\n' .. (role or '')):lower()
+          listed = haystack:find(text, 1, true) ~= nil
+        end
+        if listed then
           local exact = distance(me, spawn)
           local level = (not role and finite(spawn.level) and spawn.level > 0) and spawn.level or nil
           rows[#rows + 1] = {
             id = spawn.id, name = name, kind = kind, role = role, trains = trains, level = level,
-            dist = exact and math.floor(exact + 0.5) or nil, exact = exact,
-            sortKey = {name = name:lower(), role = role, level = level, dist = exact},
+            dist = exact and math.floor(exact + 0.5) or nil, exact = exact, nameKey = nameKey,
           }
         end
       end
     end
   end
-  table.sort(rows, function(a, b) return before(a, b, query.sort, query.desc) end)
+  table.sort(rows, ordering(SORT_FIELD[query.sort], query.desc))
   return rows, total
 end
 
