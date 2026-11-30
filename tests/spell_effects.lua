@@ -206,6 +206,18 @@ assert(fx.format(rows[1]) == 'Armor Class +9 (level 10), scales with level')
 assert(rows[2].max == '+1000' and rows[2].max_level == nil and rows[2].min == '+6')
 -- The charisma spacer (base 0/1) is not a row.
 assert(#fx.rows({class_level = {10}, effects = {{effect = 10, base = 1, base2 = 0, max = 0, formula = 100}}}) == 0)
+-- Guidance (spell 4109): the stacking rules (SPA 148/149) are not rows, not even raw ones (D063).
+rows = fx.rows({id = 4109, class_level = {65}, effects = {
+  {effect = 148, base = 69, base2 = 0, max = 2100, formula = 203},
+  {effect = 1, base = 54, base2 = 0, max = 0, formula = 100},
+  {effect = 149, base = 69, base2 = 0, max = 2100, formula = 203},
+}})
+assert(#rows == 1 and rows[1].name == 'Armor Class', 'stacking rules are hidden')
+-- The other internal SPAs (D064): A-D stackers, twin cast blocker, post effect data.
+for _, spa in ipairs({446, 447, 448, 449, 39, 431}) do
+  assert(#fx.rows({class_level = {10}, effects = {{effect = spa, base = 1, base2 = 0, max = 0, formula = 100}}}) == 0,
+    'SPA ' .. spa .. ' is hidden')
+end
 
 -- Feral Spirit (spell 139) slot 6: an uncapped AC at class level 18 is a normal row, not a raw line.
 rows = fx.rows({id = 139, class_level = {18}, effects = {

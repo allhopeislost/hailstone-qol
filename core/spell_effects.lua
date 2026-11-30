@@ -43,6 +43,12 @@ local DISPLAY = {
   [33] = 'Summon Pet', [71] = 'Summon Pet', [103] = 'Call Pet', [106] = 'Summon Warder',
 }
 
+-- Internal SPAs that tell the player nothing, not shown (D063, D064): 148/149 stacking commands,
+-- 446-449 A/B/C/D stackers, 39 twin cast blocker, 431 post effect data.
+local HIDDEN_SPA = { [148] = true, [149] = true, [446] = true, [447] = true, [448] = true, [449] = true,
+  [39] = true, [431] = true }
+local EMPTY_SPA = 254
+
 local KIND = {}
 local function kinds(kind, list) for _, id in ipairs(list) do KIND[id] = kind end end
 kinds('num', { 2, 4, 5, 6, 7, 8, 9, 10, 46, 47, 48, 49, 50, 69, 97, 111, 112, 146, 159, 190, 214, 370 })
@@ -656,8 +662,8 @@ function M.rows(spell, lookup)
   for i, effect in ipairs(spell.effects) do
     if type(effect) ~= 'table' then
       out[#out + 1] = rawRow(i, effect)
-    elseif isInteger(effect.effect) and effect.effect == 254 then
-      -- empty slot
+    elseif isInteger(effect.effect) and (effect.effect == EMPTY_SPA or HIDDEN_SPA[effect.effect]) then
+      -- empty slot or an internal SPA
     elseif isInteger(effect.effect) and isInteger(effect.base) and isInteger(effect.base2)
         and isInteger(effect.max) and isInteger(effect.formula) then
       local limitPhrase = LIMIT[effect.effect]

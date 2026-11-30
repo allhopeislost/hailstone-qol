@@ -739,3 +739,22 @@ plugin function (`hs.player().level`), read per frame; unknown means not red. A 
 Why: EQEmu does not fire a proc for a player below its required level (`Proc.Level2`, zone/attack.cpp), so the
 level matters more than the rate; MacroQuest (src/plugins/itemdisplay/MQ2ItemDisplay.cpp) is the known format.
 Rules out: the caster level field (`level`) as the required level; the percentage wording when the level is known.
+
+## D063 Stacking rules are not shown in the spell window
+Status: Accepted
+Recorded: 2026-11-30
+Decision: the effect list skips SPA 148 (Stacking Command Block) and SPA 149 (Stacking Command Overwrite), like
+the empty slot (SPA 254). They get no readable row and no raw `Slot N: ...` line.
+Why: Guidance (spell 4109) showed two raw lines for them. They are internal buff-stacking checks that tell the
+player nothing about what the spell does; the user chose to hide them over a readable wording.
+Rules out: a readable stacking line; a new option for it.
+
+## D064 More internal SPAs are not shown
+Status: Accepted
+Recorded: 2026-11-30
+Supersedes: D063 (only the list of skipped SPAs; the rest stands)
+Decision: the effect list also skips SPA 446-449 (A/B/C/D Stacker), SPA 39 (Twin Cast Blocker) and SPA 431
+(Post Effect Data), the same way as SPA 148/149.
+Why: like the stacking commands they are internal stacking or helper data; as flag rows they showed a bare name
+that tells the player nothing. SPA 425 (Display) stays until a real spell shows what it does.
+Rules out: hiding SPA 436 (Beneficial Count Down Hold), which the player does notice; a new option.
