@@ -790,3 +790,32 @@ half a second.
 Rules out: the add-on drawing the map's NPC marks itself (it would rebuild the client's colours, labels and
 hover); performance options; caching positions. The cost of the map marks (a new spawn record for every spawn
 every frame) is the client's and is not changed here.
+
+## D066 NPCs on the map are the client's /mapfilter
+Status: Accepted
+Recorded: 2026-11-30
+Supersedes: D019
+Decision: The `map_npcs` option and the `map_spawn` hook are removed. Players who want every NPC on the map use the
+client's `/mapfilter npc show` (and `/mapfilter npcconcolor show` for consider colours); the README says so. An old
+saved `map_npcs` key is ignored and not written back.
+Why: The client now draws these marks itself, natively, with its own colours and the server's NPC map policy. One
+switch fewer, and no per-spawn, per-frame Lua call: the client built a new spawn record for every call (D065).
+Accepted behaviour change: the client's NPC filter is off until the player turns it on, and a server that blocks
+`/mapfilter` also blocks the marks.
+Rules out: keeping both (two switches for the same marks).
+
+## D067 The target line on the map and minimap is the client's /mapfilter
+Status: Accepted
+Recorded: 2026-12-02
+Supersedes: D018, D020, D054, D055
+Decision: The `map_target_line` option, the `map_target` plugin function and the map and minimap adapters
+(`ui/modern/maptargetline.lua`, `ui/modern/minimaptargetline.lua`) are removed. Players who want the line use the
+client's `/mapfilter target show` and then `/mapfilter targetline show` (TargetLine needs its parent filter
+Target, and both are off by default), which draw it on the map and the minimap; the README says so. An old saved
+`map_target_line` key is ignored and not written back. With D066 the add-on no longer touches the map or the
+minimap at all.
+Why: The base client released on 2026-12-02 draws the target line itself, on both maps, with its own colour. The
+adapters wrapped the client's map functions in the add-on's script environment (D054, D055); that wrapping and
+its reload rules go with them. One switch fewer and less to maintain.
+Accepted behaviour change: the client's target line is off until the player turns it on.
+Rules out: keeping both (two lines and two switches for the same thing).

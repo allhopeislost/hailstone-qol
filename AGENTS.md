@@ -22,7 +22,7 @@ supersedes it.
   behavior and release steps. Keep tests, docs, tooling, old ZIPs and generated manifests out of add-on packages.
 - Hailstone client source is reference material only. Do not modify the client checkout.
 - Compatibility baseline: the supported custom Hailstone client, not an older reference checkout. Preserve
-  `hs.hooks{nameplate = ...}`, `hs.hooks{map_spawn = ...}`, `eq.DisplaySpellId(instance)` → plugin `spell_view(id)` →
+  `hs.hooks{nameplate = ...}`, `eq.DisplaySpellId(instance)` → plugin `spell_view(id)` →
   `hs.spell(id)` (`spell_info(id)` is the plain-text variant), and
   `eq.DisplayItemData(instance)` → plugin `item_info(data)`. Do not replace IDs with spellbook/title matching.
   Extended spell records include `spell_icon`, recovery/recast times, range/AE range, pushback, resist fields,

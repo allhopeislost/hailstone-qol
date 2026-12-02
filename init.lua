@@ -20,14 +20,12 @@ local features = {
   {name = 'spell_info', label = 'Additional spell information'},
   {name = 'item_info', label = 'Additional item information'},
   {name = 'item_preview', label = 'Item version windows'},
-  {name = 'map_target_line', label = 'Target line on map and minimap'},
-  {name = 'map_npcs', label = 'Show all NPCs on the map'},
   {name = 'findwalk', label = 'Find window (/findW)'},
   {name = 'named_tracker', label = 'Named tracker (/named)'},
   {name = 'pet_chain', label = 'Pet chain (/petchain)'},
 }
 
--- Puts the nameplate and map hooks in or out of the hook table after an option changed; defined with
+-- Puts the nameplate hook in or out of the hook table after an option changed; defined with
 -- the hooks at the end of this file, and absent on a client without hs.hooks.
 local syncHooks
 
@@ -114,25 +112,6 @@ hs.ui_function('player_level', function()
   local ok, player = pcall(hs.player)
   if not ok or type(player) ~= 'table' or not positiveInteger(player.level) then return nil end
   return player.level
-end)
-
--- Plain map coordinates only: no spawn scan, movement command or persistent target cache.
-hs.ui_function('map_target', function()
-  if not settings.get('map_target_line') then return nil end
-  if type(hs.player) ~= 'function' or type(hs.spawn) ~= 'function' then return nil end
-  local player = hs.player()
-  if not player or player.in_zone == false then return nil end
-  local id = player.target_id
-  if not positiveInteger(id) or id == player.spawn_id then return nil end
-  local target = hs.spawn(id)
-  if not target then return nil end
-  if not finite(target.x) or not finite(target.y) then return nil end
-  -- Hailstone world axes differ from /loc and from map-file axes.
-  local point = {x = -target.y, y = -target.x}
-  -- The minimap is centred on the player and only knows offsets, so it also needs the player's own point.
-  local me = positiveInteger(player.spawn_id) and hs.spawn(player.spawn_id)
-  if me and finite(me.x) and finite(me.y) then point.px, point.py = -me.y, -me.x end
-  return point
 end)
 
 -- FindWalk (ui/modern/findwalk.lua). The window is a separate script: it asks for its state and its rows here, so the
@@ -609,7 +588,7 @@ hs.ui_function('target_name', function(name)
   return name .. suffix
 end)
 
--- Supported custom clients supply nameplate text and map spawn data to these hooks.
+-- Supported custom clients supply nameplate text to this hook.
 if hs.hooks then
   local function nameplateHook(spawn, text)
     if not spawn or not spawn.npc or spawn.corpse or type(text) ~= 'string' then return nil end
@@ -618,26 +597,14 @@ if hs.hooks then
     return text .. suffix
   end
 
-  -- "'s corpse" at the end of a name, in any letter case, without making a lowercase copy of every name.
-  local CORPSE_NAME = "'[sS] [cC][oO][rR][pP][sS][eE]$"
-
-  -- The client asks about every spawn it does not draw itself; only living NPCs get a mark.
-  local function mapSpawnHook(spawn)
-    if not settings.get('map_npcs') then return nil end
-    if not spawn or not spawn.npc or spawn.corpse then return nil end
-    local name = spawn.name
-    if type(name) == 'string' and name:find(CORPSE_NAME) then return nil end
-    return true
-  end
-
-  -- The client runs a hook for every name plate and every map spawn each frame, and builds the spawn
-  -- record for it first. A hook whose options are off is therefore taken out of the table the client
-  -- reads, so that call is not made at all. The hooks keep their own option checks as well.
+  -- The client runs the hook for every name plate each frame, and builds the spawn record for it
+  -- first. While its options are off it is therefore taken out of the table the client reads, so that
+  -- call is not made at all. The hook keeps its own option checks as well.
+  -- NPCs on the map are the client's own /mapfilter now (D066); QoL sets no map_spawn hook.
   local hooks = {}
   function syncHooks()
     local plates = settings.get('target_level') or settings.get('npc_class')
     hooks.nameplate = plates and nameplateHook or nil
-    hooks.map_spawn = settings.get('map_npcs') and mapSpawnHook or nil
   end
   syncHooks()
   hs.hooks(hooks)

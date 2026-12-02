@@ -20,11 +20,10 @@ Update this file whenever the add-on starts using, or stops using, a client func
 | `ui.IsKeyPressed(ui.Key.Escape)`, `ui.GetFrameCount()`, `ui.IsWindowHovered()` | Esc-to-close in the QoL windows themselves; the pack's escape library cannot see a plugin's screens | source |
 | `hs.ui_function(name, fn)`, `eq.Plugin('script:qol')` | the windows call into `init.lua` | source |
 | `hs.hooks{nameplate = ...}` | level/class on nameplates | custom |
-| `hs.hooks{map_spawn = ...}` | NPCs on the map | source (client side in `lua_eq_map.cpp`) |
 | `eq.DisplaySpellId(instance)` | which spell a spell window shows | custom |
 | `eq.DisplayItemData(instance)` | which item record an item window shows | custom |
 | `hs.spell(id)` | spell record | source (see fields) |
-| `hs.spawn(id)`, `hs.player()` | target and map data | source |
+| `hs.spawn(id)`, `hs.player()` | target data | source |
 | `hs.spawns()` | every spawn in the zone, by id (FindWalk) | ingame |
 | `hs.zone_name(id)` | a zone's short name by id (the named tracker's zone key) | source |
 | `hs.xtarget(i)` | extended target slot i, 1-based: `{type, status, spawn_id, name}` (pet chain) | source; `hs.player()` also carries `xtarget_slots` |
@@ -36,19 +35,7 @@ Update this file whenever the add-on starts using, or stops using, a client func
 | `mq.cmd(line)` | `/target id N`, `/nav id N` (Travel to) | ingame (a hand-installed script runs with player rights) |
 | `hs.server()` | detect Project Triune | source; `nil` before the world login |
 | `hs.inspect_item(id)` | open another item version | source |
-| `hs.UI.map.DrawZone` (the pack's name for `eq.DrawZoneMap`) | the map line wraps it; the installed Modern map draws through this | source |
-| `hs.UI.map.DrawMinimap(cx, cy, r, range, rotate)` (the pack's name for `eq.DrawMinimap`) | the minimap line wraps it; returns north's screen direction `(sin, -cos)` of the heading, then the player's map point and `r / range` (the player is the circle's centre) | ingame |
 | `mq.pickle`, `mq.configDir` | save settings (`qol.lua`) and the named tracker's per-zone lists (`qol_named.lua`) | source |
-
-`hs.UI` is a facade the client builds at start-up over the same functions the flat `eq`/`hs` names give
-(`hs.DrawZoneMap` becomes `hs.UI.map.DrawZone`). The map and minimap adapters therefore shadow both the pack's
-`hs.UI.map` entry and the flat `eq` name in their own script environment; shadowing `eq.DrawZoneMap` alone does not
-reach a pack that calls the facade, because it captured the original function.
-
-The host keeps a plugin folder's globals across a hot reload of one of its files (`lua_host.cpp`), so on a reload
-`eq` and `hs` are the adapter's own shadows. The adapters keep the client's functions in `qol_map_hooks` and replace
-only their own hook; reading the current globals as the client's views would wrap the previous wrapper. Code from
-before D055 (no `qol_map_hooks`) therefore needs one restart (`/lua stop qol`, `/lua run qol`) instead of a reload.
 
 In a script, `dofile`/`loadfile` read from the **config directory** (so `dofile('qol.lua')` reads the settings),
 while `require` loads module files **next to the script** (`require('core.named_data')` for the generated
@@ -81,10 +68,11 @@ globals; the window scripts of one add-on folder share those globals (reference 
 a call to a stopped plugin returns nil, which counts as nothing open.
 
 `hs.hooks{...}` keeps a reference to the table it is given and reads the hook from it at every call (reference
-client `mq/lua_hailstone.cpp`, `l_hooks` and `LuaExtension::hook`). The add-on therefore takes the `nameplate` and
-`map_spawn` entries out of its table while their options are off, and the client then builds no spawn record for
-them. Unverified against the custom client: if a client copied the table instead, the entries would stay and
-the hooks' own option checks still answer nil.
+client `mq/lua_hailstone.cpp`, `l_hooks` and `LuaExtension::hook`). The add-on therefore takes the `nameplate`
+entry out of its table while its options are off, and the client then builds no spawn record for it. Unverified
+against the custom client: if a client copied the table instead, the entry would stay and the hook's own option
+checks still answer nil. Since D066 the add-on sets no `map_spawn` hook; NPCs on the map are the client's
+`/mapfilter`.
 
 ## `hs.spell(id)` fields
 

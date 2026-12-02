@@ -21,7 +21,10 @@ package.preload.hailstone = function()
   return {
     option = function(option) options[option.name] = option end,
     ui_function = function(name, fn) functions[name] = fn end,
-    hooks = function(hooks) nameplate = assert(hooks.nameplate) end,
+    hooks = function(hooks)
+      nameplate = assert(hooks.nameplate)
+      assert(hooks.map_spawn == nil, 'no map_spawn hook (D066)')
+    end,
     chat = function(text, color) warning = {text, color} end,
     spawn = function() return spawn end,
     spell = function(id)
@@ -51,7 +54,8 @@ assert(options.spell_info.min == 0 and options.spell_info.max == 1)
 assert(options.item_info and options.item_preview)
 assert(options.target_level.label == 'Show target levels')
 assert(options.npc_class.label == 'Show target class')
-assert(options.map_npcs.label == 'Show all NPCs on the map')
+assert(options.map_npcs == nil, 'NPCs on the map are the client\'s /mapfilter (D066)')
+assert(options.map_target_line == nil and functions.map_target == nil, 'the target line is the client\'s /mapfilter (D067)')
 for _, option in pairs(options) do
   assert(option.min == 0 and option.max == 1)
   assert(option.get() == (option.name == 'item_preview' and 0 or 1))

@@ -14,7 +14,7 @@ local function readSaved()
 end
 
 local settings = Settings.new(mq, function() return nil end)
-for _, name in ipairs({'target_level', 'npc_class', 'spell_info', 'item_info', 'map_target_line', 'map_npcs', 'findwalk'}) do
+for _, name in ipairs({'target_level', 'npc_class', 'spell_info', 'item_info', 'findwalk', 'named_tracker'}) do
   assert(settings.get(name) == true)
 end
 assert(settings.get('item_preview') == false, 'the experimental tier preview defaults to off')
@@ -22,49 +22,47 @@ assert(settings.get('item_preview') == false, 'the experimental tier preview def
 assert(settings.set('target_level', false))
 assert(saved.version == 1 and saved.target_level == false)
 assert(saved.npc_class and saved.spell_info and saved.item_info
-  and saved.map_target_line and saved.map_npcs)
+  and saved.named_tracker)
 settings = Settings.new(mq, readSaved)
 assert(settings.get('target_level') == false and settings.get('spell_info') == true)
-assert(settings.get('map_target_line') == true and settings.get('map_npcs') == true)
+assert(settings.get('named_tracker') == true)
 
 settings = Settings.new(mq, function()
   return {version = 1, npc_class = false, item_info = false}
 end)
 assert(settings.get('npc_class') == false and settings.get('item_info') == false)
-assert(settings.get('map_target_line') == true, 'missing map_target_line key defaults to on')
-assert(settings.get('map_npcs') == true, 'missing map_npcs key defaults to on')
+assert(settings.get('named_tracker') == true, 'missing named_tracker key defaults to on')
 assert(settings.get('target_level') == true, 'missing target_level key defaults to on')
 assert(settings.set('target_level', false))
 assert(saved.npc_class == false and saved.item_info == false)
-assert(saved.map_target_line == true and saved.map_npcs == true)
+assert(saved.named_tracker == true)
 
 settings = Settings.new(mq, function()
-  return {version = 1, map_target_line = false, map_npcs = false}
+  return {version = 1, named_tracker = false}
 end)
-assert(settings.get('map_target_line') == false, 'explicit map_target_line=false is honored')
-assert(settings.get('map_npcs') == false, 'explicit map_npcs=false is honored')
+assert(settings.get('named_tracker') == false, 'explicit named_tracker=false is honored')
 assert(settings.get('target_level') == true)
 assert(settings.get('spell_info') == true and settings.get('item_info') == true)
 
 settings = Settings.new(mq, function() return nil end)
-assert(settings.set('map_target_line', false))
-assert(saved.map_target_line == false and saved.version == 1)
+assert(settings.set('named_tracker', false))
+assert(saved.named_tracker == false and saved.version == 1)
 settings = Settings.new(mq, readSaved)
-assert(settings.get('map_target_line') == false, 'map_target_line=false persists')
-assert(settings.set('map_target_line', true))
-assert(saved.map_target_line == true)
+assert(settings.get('named_tracker') == false, 'named_tracker=false persists')
+assert(settings.set('named_tracker', true))
+assert(saved.named_tracker == true)
 settings = Settings.new(mq, readSaved)
-assert(settings.get('map_target_line') == true)
+assert(settings.get('named_tracker') == true)
 
-settings = Settings.new(mq, function() return nil end)
-assert(settings.set('map_npcs', false))
-assert(saved.map_npcs == false and saved.version == 1)
-settings = Settings.new(mq, readSaved)
-assert(settings.get('map_npcs') == false, 'map_npcs=false persists')
-assert(settings.set('map_npcs', true))
-assert(saved.map_npcs == true)
-settings = Settings.new(mq, readSaved)
-assert(settings.get('map_npcs') == true)
+-- map_npcs (D066) and map_target_line (D067) are gone: an old saved key is ignored, cannot be set and is not
+-- written back.
+settings = Settings.new(mq, function() return {version = 1, map_npcs = false, map_target_line = false} end)
+for _, name in ipairs({'map_npcs', 'map_target_line'}) do
+  assert(settings.get(name) == nil)
+  assert(not settings.set(name, true))
+end
+assert(settings.set('target_level', false))
+assert(saved.map_npcs == nil and saved.map_target_line == nil)
 
 settings = Settings.new(mq, function() return nil end)
 assert(settings.set('npc_class', false))
@@ -91,12 +89,11 @@ assert(settings.get('target_level') == true)
 settings = Settings.new(mq, function() return {version = 99, target_level = false} end)
 assert(settings.get('target_level') == true)
 settings = Settings.new(mq, function()
-  return {version = 1, target_level = false, spell_info = 'false', item_info = 0, map_target_line = 0,
-    map_npcs = 'false'}
+  return {version = 1, target_level = false, spell_info = 'false', item_info = 0, named_tracker = 0}
 end)
 assert(settings.get('target_level') == false)
 assert(settings.get('spell_info') == true and settings.get('item_info') == true)
-assert(settings.get('map_target_line') == true and settings.get('map_npcs') == true)
+assert(settings.get('named_tracker') == true)
 assert(settings.get('item_preview') == false, 'a missing item_preview key defaults to off')
 settings = Settings.new(mq, function() error('bad config') end)
 assert(settings.get('target_level') == true)
