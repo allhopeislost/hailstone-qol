@@ -141,6 +141,45 @@ end
 -- a search still reads the raw name and the role, not only the kept display name
 assert(ids(find.rows(sameRaw, me, {types = {npc = true}, text = 'gnoll_0'})) == '2', 'the raw name is searched')
 
+-- zone lines: from the exits the window sends, every field checked, listed whatever the filters say.
+-- Map units: map x is -world y and map y is -world x, so a spawn at world x 42 stands at map y -42.
+local exits = {
+  {id = 2, zone = 'qeynos', name = 'South Qeynos', x0 = -5, x1 = 5, y0 = -60, y1 = -50},
+  {id = 4, zone = 'qeytoqrg', name = 'Qeynos Hills', x0 = 30, x1 = 40, y0 = -5, y1 = 5},
+}
+local withZones = find.rows(zone, me, {types = {npc = true, zone = true}, sort = 'dist'}, exits)
+assert(ids(withZones) == '4,-4,2,-2,5,3,7,6', 'zone lines sort by distance with the spawns: ' .. ids(withZones))
+local hills = withZones[2]
+assert(hills.kind == 'zone' and hills.zone == 'qeytoqrg' and hills.name == 'Qeynos Hills' and hills.role == 'Zone line'
+  and hills.level == nil and hills.dist == 30, 'a zone line row')
+assert(ids(find.rows(zone, me, {types = {zone = true}}, exits)) == '-4,-2', 'zone lines alone, A to Z')
+assert(ids(find.rows(zone, me, {types = {npc = true, zone = true}, text = 'zone line'}, exits)) == '-4,-2', 'the role matches')
+assert(ids(find.rows(zone, me, {types = {npc = true, zone = true}, text = 'qeytoqrg'}, exits)) == '-4', 'the short name matches')
+assert(ids(find.rows(zone, me, {types = {zone = true}, text = 'south'}, exits)) == '-2', 'the long name matches')
+local _, zoneTotal = find.rows(zone, me, {types = {npc = true, zone = true}}, exits)
+assert(zoneTotal == 8, 'the total counts spawns only')
+assert(find.rows(zone, nil, {types = {zone = true}}, exits)[1].dist == nil, 'no player record: no distance')
+assert(find.rows(zone, me, {types = {zone = true}}, {{id = 3, zone = 'x', x0 = -1, x1 = 1, y0 = -1, y1 = 1}})[1].dist == 0,
+  'standing in the box is distance 0')
+-- the player at world (10, 20) stands at map (-20, -10): an exit there is 0 away, one at map (20, 10) is not
+local away = {x = 10, y = 20, z = 0}
+local box = function(id, x, y) return {id = id, zone = 'z' .. id, x0 = x, x1 = x, y0 = y, y1 = y} end
+local signs = find.rows({}, away, {types = {zone = true}, sort = 'dist'}, {box(5, 20, 10), box(6, -20, -10)})
+assert(ids(signs) == '-6,-5' and signs[1].dist == 0 and signs[2].dist == 45, 'world to map: ' .. ids(signs))
+assert(find.plain(withZones)[2].zone == 'qeytoqrg', 'the short name crosses to the window')
+local badExits = {false, 5, {}, {id = 0, zone = 'a', x0 = 0, x1 = 0, y0 = 0, y1 = 0},
+  {id = 1.5, zone = 'a', x0 = 0, x1 = 0, y0 = 0, y1 = 0}, {id = 1, zone = '', x0 = 0, x1 = 0, y0 = 0, y1 = 0},
+  {id = 1, zone = 7, x0 = 0, x1 = 0, y0 = 0, y1 = 0}, {id = 1, zone = 'a', x0 = 0 / 0, x1 = 0, y0 = 0, y1 = 0},
+  {id = 1, zone = 'a', x0 = 0, x1 = math.huge, y0 = 0, y1 = 0}}
+assert(#find.exits(badExits) == 0 and #find.exits('nope') == 0, 'bad exits are dropped')
+local named = find.exits({{id = 1, zone = 'a', x0 = 5, x1 = 1, y0 = 0, y1 = 0}})
+assert(named[1].name == 'a' and named[1].x0 == 1 and named[1].x1 == 5, 'no long name: the short one; the box is ordered')
+local many = {}
+for i = 1, find.MAX_EXITS + 10 do many[i] = {id = i, zone = 'z' .. i, x0 = 0, x1 = 0, y0 = 0, y1 = 0} end
+assert(#find.exits(many) == find.MAX_EXITS, 'a long list is cut')
+assert(ids(find.rows('nope', me, {types = {zone = true}}, exits)) == '-4,-2', 'zone lines without a spawn list')
+assert(ids(find.rows(zone, me, {types = {npc = true}}, exits)) == '2,7,3,4,6,5', 'the Zone filter off hides them')
+
 -- init.lua: the command, the menu entry and the window's functions
 local functions, bound, menu, commands, refuseCommands = {}, {}, {}, {}, false
 local player = {spawn_id = 1, in_zone = true}
@@ -187,6 +226,8 @@ assert(functions.frame() == 0, 'and closed')
 local result = functions.findwalk_rows({types = {npc = true}, sort = 'dist'})
 assert(result.total == 8 and #result.rows == 6 and result.has_role == true and result.rows[1].id == 4)
 assert(result.rows[1].sortKey == nil, 'plain rows cross to the window')
+result = functions.findwalk_rows({types = {npc = true, zone = true}, sort = 'dist', exits = exits})
+assert(result.total == 8 and #result.rows == 8 and result.rows[2].zone == 'qeytoqrg', 'the window\'s exits are listed')
 result = functions.findwalk_rows({types = {npc = true}, text = 'gnoll'})
 assert(#result.rows == 3 and result.has_role == false)
 player.in_zone = false

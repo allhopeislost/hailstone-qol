@@ -1,6 +1,6 @@
--- FindWalk: which spawns the find window lists, in what order, and what its role column says.
--- Pure functions over the spawn records `hs.spawns()` returns; init.lua wires them to the client and the window
--- (ui/modern/findwalk.lua) only draws the rows.
+-- FindWalk: which spawns and zone lines the find window lists, in what order, and what its role column says.
+-- Pure functions over the spawn records `hs.spawns()` returns and the zone exits the window reads from
+-- `hs.UI.map.ZoneExits()`; init.lua wires them to the client and the window (ui/modern/findwalk.lua) only draws the rows.
 local M = {}
 
 -- Class ids of the NPCs that serve players (client: game/eq_names.cpp, game/clicks.h). Other NPC-only ids
@@ -18,6 +18,9 @@ local TRAINS = {
 M.SORT_KEYS = {name = true, role = true, level = true, dist = true}
 M.MAX_TEXT = 64
 M.DEFAULT_SORT = 'name' -- A to Z, ascending
+M.ZONE_ROLE = 'Zone line'
+M.MAX_EXITS = 64 -- more exits than any zone has; the rest of a longer list is ignored
+M.MAX_ZONE_TEXT = 64 -- longest zone short or long name taken from the window
 
 local function integer(value)
   return type(value) == 'number' and value == value and value % 1 == 0
@@ -58,13 +61,45 @@ local function distance(a, b)
   return math.sqrt((a.x - b.x) ^ 2 + (a.y - b.y) ^ 2 + dz ^ 2)
 end
 
+-- A zone line's distance on the map: from the player to the nearest point of the box round its lines, flat (the
+-- exit has no height). Spawns are in world coordinates and exits in map units: map x is -world y, map y is -world x.
+local function exitDistance(me, exit)
+  if not me or not (finite(me.x) and finite(me.y)) then return nil end
+  local mx, my = -me.y, -me.x
+  local dx = math.max(exit.x0 - mx, 0, mx - exit.x1)
+  local dy = math.max(exit.y0 - my, 0, my - exit.y1)
+  return math.sqrt(dx * dx + dy * dy)
+end
+
+local function zoneText(value)
+  return type(value) == 'string' and value ~= '' and value:sub(1, M.MAX_ZONE_TEXT) or nil
+end
+
+-- The zone exits as the window sent them, every field checked: {id, zone, name, x0, y0, x1, y1}. An exit row's id is
+-- the zone id made negative, so it never meets a spawn id and stays the same between refreshes.
+function M.exits(raw)
+  local out = {}
+  if type(raw) ~= 'table' then return out end
+  for i = 1, math.min(#raw, M.MAX_EXITS) do
+    local e = raw[i]
+    if type(e) == 'table' and integer(e.id) and e.id > 0 and zoneText(e.zone)
+        and finite(e.x0) and finite(e.y0) and finite(e.x1) and finite(e.y1) then
+      out[#out + 1] = {
+        id = e.id, zone = zoneText(e.zone), name = zoneText(e.name) or zoneText(e.zone),
+        x0 = math.min(e.x0, e.x1), x1 = math.max(e.x0, e.x1), y0 = math.min(e.y0, e.y1), y1 = math.max(e.y0, e.y1),
+      }
+    end
+  end
+  return out
+end
+
 -- Every query field checked: the window is a different script and its table is not trusted.
 function M.query(raw)
   raw = type(raw) == 'table' and raw or {}
   local types = type(raw.types) == 'table' and raw.types or {}
   local text = type(raw.text) == 'string' and raw.text:sub(1, M.MAX_TEXT) or ''
   return {
-    types = {npc = types.npc == true, pc = types.pc == true, corpse = types.corpse == true},
+    types = {npc = types.npc == true, pc = types.pc == true, corpse = types.corpse == true, zone = types.zone == true},
     text = text:match('^%s*(.-)%s*$'):lower(),
     sort = M.SORT_KEYS[raw.sort] and raw.sort or M.DEFAULT_SORT,
     desc = raw.desc == true,
@@ -124,14 +159,34 @@ local function displayNames(spawn)
   return entry[1], entry[2]
 end
 
--- The rows to list, sorted, and how many spawns there were before filtering. `me` is the player's spawn record.
--- Each row: id, name, kind, role, trains, level (nil for roles and unknown levels), dist (whole number or nil);
--- `exact` and `nameKey` are for the sort and do not cross to the window (M.plain).
-function M.rows(spawns, me, rawQuery)
+-- The zone lines that match the search, added to `rows` (only while the Zone filter is on).
+local function addExits(rows, rawExits, me, text)
+  for _, exit in ipairs(M.exits(rawExits)) do
+    local name = exit.name
+    local haystack = (name .. '\n' .. exit.zone .. '\n' .. M.ZONE_ROLE):lower()
+    if text == '' or haystack:find(text, 1, true) then
+      local exact = exitDistance(me, exit)
+      rows[#rows + 1] = {
+        id = -exit.id, name = name, kind = 'zone', zone = exit.zone, role = M.ZONE_ROLE,
+        dist = exact and math.floor(exact + 0.5) or nil, exact = exact, nameKey = name:lower(),
+      }
+    end
+  end
+end
+
+-- The rows to list, sorted, and how many spawns there were before filtering. `me` is the player's spawn record and
+-- `exits` the current zone's exits (M.exits). Each row: id, name, kind ('npc', 'pc', 'corpse' or 'zone'), role,
+-- trains, level (nil for roles and unknown levels), dist (whole number or nil) and, for a zone line, zone (its short
+-- name); `exact` and `nameKey` are for the sort and do not cross to the window (M.plain).
+function M.rows(spawns, me, rawQuery, exits)
   local query = M.query(rawQuery)
   local rows, total = {}, 0
-  if type(spawns) ~= 'table' then return rows, total end
   local types, text = query.types, query.text
+  if types.zone then addExits(rows, exits, me, text) end
+  if type(spawns) ~= 'table' then
+    table.sort(rows, ordering(SORT_FIELD[query.sort], query.desc))
+    return rows, total
+  end
   local searching = text ~= ''
   for _, spawn in ipairs(spawns) do
     if type(spawn) == 'table' and integer(spawn.id) and spawn.id > 0 and not (me and spawn.id == me.id) then
@@ -175,7 +230,7 @@ function M.plain(rows)
   local out = {}
   for i, row in ipairs(rows) do
     out[i] = {id = row.id, name = row.name, kind = row.kind, role = row.role, trains = row.trains,
-      level = row.level, dist = row.dist}
+      level = row.level, dist = row.dist, zone = row.zone}
   end
   return out
 end

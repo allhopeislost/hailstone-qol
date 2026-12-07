@@ -156,6 +156,13 @@ class DeployLocalTests(unittest.TestCase):
             deploy_local.deploy(self.source, self.home)
         self.assertTrue((other / "notes.txt").is_file())
 
+    def test_uses_scripts_lua_when_the_client_has_it(self):
+        (self.home / "scripts" / "lua").mkdir()
+        target, _ = deploy_local.deploy(self.source, self.home)
+        self.assertEqual(self.home / "scripts" / "lua" / "qol", target)
+        self.assertTrue((target / "init.lua").is_file())
+        self.assertFalse((self.home / "scripts" / "qol").exists())
+
     def test_refuses_a_folder_without_scripts(self):
         with self.assertRaisesRegex(ValueError, "not a Hailstone folder"):
             deploy_local.deploy(self.source, self.source)

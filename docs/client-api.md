@@ -18,11 +18,9 @@ Update this file whenever the add-on starts using, or stops using, a client func
 | `hs.option{...}` | the options in Options → Plugins | source |
 | `ui.GetSetting(name)`, `ui.SetSetting(name, value)` | read/write the client's settings; QoL windows default `hud.esc.<screen>` on for Esc-to-close (plugin namespace) | source |
 | `ui.IsKeyPressed(ui.Key.Escape)`, `ui.GetFrameCount()`, `ui.IsWindowHovered()` | Esc-to-close in the QoL windows themselves; the pack's escape library cannot see a plugin's screens | source |
-| `hs.ui_function(name, fn)`, `eq.Plugin('script:qol')` | the windows call into `init.lua` | source |
-| `hs.hooks{nameplate = ...}` | level/class on nameplates | custom |
-| `eq.DisplaySpellId(instance)` | which spell a spell window shows | custom |
-| `eq.DisplayItemData(instance)` | which item record an item window shows | custom |
-| `hs.spell(id)` | spell record | source (see fields) |
+| `hs.ui_function(name, fn)`, `eq.Plugin('script:qol')` | the windows call into `init.lua` (the item window tries `hs.Plugin` first) | source |
+| `hs.DisplayItemData(instance)` (falls back to `eq.DisplayItemData`) | the id of the item an item window shows (Other versions) | source |
+| `hs.UI.*` (UI script) | everything else in `ui/modern/itemdisplay.lua`, a copy of the client's stock item window (D071) | source |
 | `hs.spawn(id)`, `hs.player()` | target data | source |
 | `hs.spawns()` | every spawn in the zone, by id (FindWalk) | ingame |
 | `hs.zone_name(id)` | a zone's short name by id (the named tracker's zone key) | source |
@@ -32,6 +30,8 @@ Update this file whenever the add-on starts using, or stops using, a client func
 | `mq.TLO.*`, `mq.cmdf`, `mq.gettime` | TLO access (Spawn/Target/Me/Zone), formatted commands, ms clock (pet chain, ported from the standalone script); TLO needs `read` | source |
 | `hs.menu(label, command)` | the Plugins menu entry that runs `/findW` | ingame (hand install; the manifest's ceiling is not tested) |
 | `mq.bind('/findW', fn)` | the command that opens FindWalk | ingame |
+| `hs.UI.map.ZoneExits()` (UI script) | the current zone's zone lines in FindWalk: `{{id, zone, name, expansion, x, y, x0, y0, x1, y1}}` in map units; empty before the zone points arrive | source; ingame unverified |
+| `hs.UI.map.ZoneExitWalk(zone)` (UI script) | Travel to on a zone line: a `/nav` walk through the nearest line to that zone (short name); returns map x, y or nil; needs `move` | source; ingame unverified |
 | `mq.cmd(line)` | `/target id N`, `/nav id N` (Travel to) | ingame (a hand-installed script runs with player rights) |
 | `hs.server()` | detect Project Triune | source; `nil` before the world login |
 | `hs.inspect_item(id)` | open another item version | source |
@@ -47,16 +47,6 @@ the mouse goes **up**, while `ui.IsMouseDoubleClicked` is true on the frame it g
 never shares a frame with the hit box's click; ask for it on its own, on the hovered item (`ui.IsItemHovered()`), as
 the client's own list windows do (`ui/modern/spellbook.lua`, `abilitybook.lua`). FindWalk's rows do this.
 
-### Display option bridge (add-on API)
-
-`eq.Plugin('script:qol').display_options()` is registered through `hs.ui_function` by this add-on, not a new
-client binding. It returns a fresh `{spell_info = boolean, item_info = boolean}` snapshot of the persisted
-options, with no writes or spell/item reads. Mutating the returned table cannot change settings.
-Each display script reads it at most once per rendered frame (`ui.GetFrameCount`), shared by its six windows,
-before accessing per-ID caches. Missing, failing or malformed results hide additional details, not the base UI.
-`spell_info` and `spell_view` follow `spell_info`; `item_info` and `item_spell_info` follow only `item_info`.
-The custom `eq.DisplaySpellId(instance)` / `eq.DisplayItemData(instance)` routes remain unchanged.
-
 ### Frame poll (add-on API)
 
 `eq.Plugin('script:qol').frame()` is registered through `hs.ui_function` by this add-on. It ticks the pet chain
@@ -67,51 +57,37 @@ globals; the window scripts of one add-on folder share those globals (reference 
 `make_env`). The object `eq.Plugin` returns only names the plugin, so the `frame` function taken from it is kept;
 a call to a stopped plugin returns nil, which counts as nothing open.
 
-`hs.hooks{...}` keeps a reference to the table it is given and reads the hook from it at every call (reference
-client `mq/lua_hailstone.cpp`, `l_hooks` and `LuaExtension::hook`). The add-on therefore takes the `nameplate`
-entry out of its table while its options are off, and the client then builds no spawn record for it. Unverified
-against the custom client: if a client copied the table instead, the entry would stay and the hook's own option
-checks still answer nil. Since D066 the add-on sets no `map_spawn` hook; NPCs on the map are the client's
-`/mapfilter`.
+Since D071 the add-on sets no hooks: levels and class on nameplates are the client's own, as NPCs on the map
+(`/mapfilter`, D066) are.
 
-## `hs.spell(id)` fields
+### TLO members (pet chain, pet buffs)
 
-The reference source returns only: `id`, `name`, `class_level`, `timer_id`, `cast_time`, `recovery_time`,
-`recast_time`, `mana`, `target_type`, `skill`, `is_skill`, `gem_icon`.
+Read through `mq.TLO` (needs `read`); pet chain and the ported pet buffs pass use the Spawn, Target and Me reads
+below. Pet buffs was verified in game as the standalone script, so these are **ingame**:
 
-The add-on also reads these, which come from the custom client's extended record and are **unverified field by
-field** (the spell window works ingame, `name` is confirmed): `level`, `endurance`, `range`, `ae_range`,
-`push_back`, `spell_type`, `resist`, `resist_adj`, `effects`, `duration_cap`, `spell_icon`, `cast_on_you`,
-`wear_off`.
+- `EverQuest.GameState()`, `Me()`, `Me.ID()`, `Me.Dead()`, `Me.Sitting()`, `Me.CurrentMana()`, `Me.NumGems()`,
+  `Me.SpellReady(i)`, `Me.Buff(name)` (`nil` when the player does not have it), `Me.Casting.ID()`, `Me.Pet.ID()`.
+- `Me.Gem(i)`: the spell in gem slot `i`; called it is the record or `nil`. Fields read: `ID`, `Name`, `Mana`,
+  `CastTime` (seconds), `Range`, `Duration` (seconds, a timestamp over the spell file's cap), `Beneficial()`,
+  `TargetType()`.
+- `Target.ID()`, `Target.Distance()`, `Target.BuffsPopulated()` (the server sent `OP_TargetBuffs`),
+  `Target.BuffCount()`, `Target.Buff(i)` (a slot's buff; its spell id is `Buff(i).Spell.ID()`).
+- `Spawn('id N')`: the spawn selector used by pet chain; called it is the spawn or `nil`, with `Dead()`, `Type()`
+  and `Distance()`.
 
-`skillName` is read by `info.lua`, but the reference source does not return it from `hs.spell`. Unverified, and
-probably not provided. To check: run a script that prints every key of `hs.spell(<id>)`.
+Commands: `/cast n` (`n` is the gem's bar number), `/target id N` and `/target clear` through `mq.cmd`. The
+manifest already carries `commands`, `actions`, `target` and `chat`, so no capability is added for pet buffs.
 
-## Item record (`eq.DisplayItemData`)
+## Item record (`hs.DisplayItemData`)
 
-Read: `id`, `name`, `req_level`, `stack`, `charges`, `bag_slots`, `weight`, `ac`, `hp`, `mana`, `clickSpell`,
-`scrollSpell`, `value`, `favor`, `damage`, `delay`, `lore`, `magic`. Custom; **unverified field by field**
-(the item window works ingame).
-
-Also read, by the `item_spell_info(item)` plugin function: `focusSpell`, `procSpell`, `wornSpell` (spell ids,
-next to `clickSpell` and `scrollSpell`). These five spell-id fields were added to the custom client by PR #101
-(commit 66758e7), now merged to main, and use camelCase like the rest of the record. A missing effect returns `0`
-or `-1`, which counts as "no spell".
-
-Optional: `procRate`, the proc effect's rate modifier (0 = normal, 50 = 50% more often). Added by a separate
-custom-client change; **unverified ingame**. Older clients do not send it, and then no proc rate line is shown.
-
-Optional: `procLevel`, the proc effect's required level (the packet's `level2`, MacroQuest's `RequiredLevel`; EQEmu
-does not fire the proc below it). `level` is the proc's caster level and is not the right field. Added by a separate
-custom-client change; **unverified ingame**. Older clients do not send it, and then no level line is shown.
-
-`hs.player().level` (source) is read by the `player_level` plugin function.
+Only `id` is read, by the Other versions controls in the item window. Spell and item details (D071) and the
+spell, item and nameplate fields they read are the client's own now.
 
 ## Spawn fields
 
 From `hs.spawn(id)` (source): `id`, `name`, `level`, `class`, `race`, `owner`, `guild`, `npc`, `corpse`, `x`, `y`,
-`z`, `heading`, `hp_percent`, `rider`, `mercenary`, `gm`, `body_type`. The add-on uses `npc`, `corpse`, `level`,
-`class`, `name`, `x`, `y`, `z`, `id`. Names are the raw ones (`a_rat01`); FindWalk cleans them for display.
+`z`, `heading`, `hp_percent`, `rider`, `mercenary`, `gm`, `body_type`. The add-on uses `npc`, `corpse`, `level`, `class`,
+`name`, `x`, `y`, `z`, `id` (FindWalk and the named tracker). Names are the raw ones (`a_rat01`); FindWalk cleans them for display.
 `hs.player()` additionally carries `zone_id` (source), which the named tracker turns into a zone short name via
 `hs.zone_name(id)`.
 
@@ -119,7 +95,16 @@ Class ids FindWalk reads (reference client `game/eq_names.cpp`; unverified again
 guildmasters (class `id - 19`), 40 and 66 bankers, 41, 59, 61, 67, 68 and 70 merchants. `world().spawns` holds players
 and corpses as well as NPCs (`npc`, `corpse`).
 
-Zone lines are not available: the client has them (zone regions, `OP_SendZonepoints`) but no Lua function returns them.
+Zone lines: only UI scripts have them (`hs.UI.map.ZoneExits`, client `src/app/lua_ui_map.cpp`), so FindWalk's window
+reads them and sends them to `findwalk_rows` as `query.exits`. The exits are in map units and spawns in world (zone
+file) coordinates: map x is -world y, map y is -world x (client `game/map_data.h` `world_to_map`). An exit has no
+height, so its distance is flat, to the nearest edge of the box round its lines.
+A plugin window's globals only inherit `hs`, `eq` and `ui` (through `__index`; client `src/ui/lua/lua_host.cpp`), so
+read them as plain globals: `rawget(_G, "hs")` is nil there. The first zone-line build did that and listed none.
+Known client limit (seen ingame 2026-12-05, ecommons → Nektulos): `ZoneExitWalk` takes the goal's height from the
+player's, clamped into the line's box, not from the floor there. From a spot whose height differs a lot (a tunnel),
+`/nav` then answers "no path to ..."; from outside the tunnel the same line works. The fix belongs in the client
+(put the goal on the navigation mesh); the add-on only reports what `/nav` says.
 
 ## Esc-to-close
 
@@ -143,4 +128,5 @@ observe pet orders; `chat` lets it send the Triune `#petcmd` orders through `/sa
 capabilities. `commands` and `actions` are needed for the
 windows' close box, icon chat-link, sockets and description links; without them those clicks silently do nothing.
 `target` and `move` are for FindWalk's Travel to: `/target` needs `target` and `/nav` needs `move` (docs/plugins.md in
-the client, "Capabilities"); every command is checked against the running code's bits.
+the client, "Capabilities"); every command is checked against the running code's bits. Pet buffs also uses `target`
+for its `/target id` calls and `chat` for its report lines; it adds no capability.

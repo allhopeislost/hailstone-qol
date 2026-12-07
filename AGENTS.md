@@ -16,17 +16,15 @@ supersedes it.
 
 ## Scope and layout
 
-- `init.lua` (the entry point), `core/` (settings, spell/item text, spell effects, generated SPA names) and
+- `init.lua` (the entry point), `core/` (settings, FindWalk, named tracker, pet chain, pet buffs) and
   `ui/modern/` are runtime files. Only the Modern UI is supported; there is no Gamepad UI.
 - `tests/` contains local Lua checks. `tools/package.py` is release tooling; `README.md` documents player-facing
   behavior and release steps. Keep tests, docs, tooling, old ZIPs and generated manifests out of add-on packages.
 - Hailstone client source is reference material only. Do not modify the client checkout.
-- Compatibility baseline: the supported custom Hailstone client, not an older reference checkout. Preserve
-  `hs.hooks{nameplate = ...}`, `eq.DisplaySpellId(instance)` → plugin `spell_view(id)` →
-  `hs.spell(id)` (`spell_info(id)` is the plain-text variant), and
-  `eq.DisplayItemData(instance)` → plugin `item_info(data)`. Do not replace IDs with spellbook/title matching.
-  Extended spell records include `spell_icon`, recovery/recast times, range/AE range, pushback, resist fields,
-  class levels, raw effects and cast messages; item records include ID/icon, value/favor, delay/damage and lore.
+- Compatibility baseline: the supported custom Hailstone client, not an older reference checkout. Target levels,
+  the spell window and item details are the client's own (D071); do not add them back.
+- `ui/modern/itemdisplay.lua` is a copy of the client's stock item window plus one marked QoL block (Other versions).
+  When the client's window changes, copy it again and put the block and its one call in `body()` back.
   Every feature option is persistent and available in Options → Plugins; all default to on except `item_preview`.
 
 ## Checks
@@ -48,10 +46,10 @@ Never change published manifests or old ZIPs.
 1. Remove qol in the add-on manager (Add-ons panel → Remove). While the manager has it installed, files that
    still match its hashes get the add-on's rights and changed ones get a hand-installed file's, and a module may not
    have fewer rights than the script that requires it (`module ... may not run`).
-2. `python3 tools/deploy_local.py` replaces `scripts/qol` with exactly the runtime files of `tools/package.py`
+2. `python3 tools/deploy_local.py` replaces `scripts/lua/qol` (`scripts/qol` on a client without `scripts/lua/`) with exactly the runtime files of `tools/package.py`
    (`--home <dir>` or `HAILSTONE_HOME`; default `~/Games/Hailstone`). It refuses while the manager has qol.
 3. In game: `/lua stop qol`, then `/lua run qol`. Check for no `module ... not found` or `may not run`, the options
-   under Options → Plugins, a spell and an item window with a working close box, and nameplate levels.
+   under Options → Plugins, an item window with a working close box (and, on Project Triune with the option on, Other versions).
 
 A hand-installed copy does not test the manager's install, hashes or capability ceiling. For a change to
 `CAPS` or the package contents, publish a GitHub pre-release and install it from its tag page

@@ -13,7 +13,7 @@ import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "0.3.27"
+VERSION = "0.4.0"
 
 # The manifest's capability ceiling. `commands` lets the dialogs' close box
 # (and Esc/menu Close) hide the game window; `actions` lets the displays'
@@ -29,17 +29,12 @@ CAPS = "read,ui,extend,commands,actions,target,move,packets,chat"
 RUNTIME_FILES = (
     "init.lua",
     "core/findwalk.lua",
-    "core/info.lua",
     "core/named.lua",
     "core/named_data.lua",
     "core/petchain.lua",
+    "core/petbuffs.lua",
     "core/settings.lua",
-    "core/spell_effects.lua",
-    "core/spell_spa_names.lua",
     "ui/modern/itemdisplay.lua",
-    "ui/modern/spelldisplay.lua",
-    "ui/modern/spellinfo.lua",
-    "ui/modern/target.lua",
     "ui/modern/findwalk.lua",
     "ui/modern/named.lua",
     "ui/modern/petchain.lua",

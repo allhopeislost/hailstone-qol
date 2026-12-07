@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Copy the QoL runtime files into a Hailstone install's scripts/qol for local testing.
+"""Copy the QoL runtime files into a Hailstone install's scripts/lua/qol (scripts/qol before 0.7) for local testing.
 
 Uses the same allowlist as tools/package.py, so what you test is what a release contains. Refuses to run while the
 add-on manager still has qol installed (its hashes would give the files different rights); remove it in the
@@ -28,13 +28,16 @@ def manager_has_qol(home: Path) -> bool:
 
 
 def deploy(source: Path, home: Path) -> tuple[Path, tuple[str, ...]]:
-    """Replace home/scripts/qol with exactly the runtime files. Raises ValueError when it must not."""
+    """Replace the qol script folder with exactly the runtime files. Raises ValueError when it must not.
+
+    Newer clients keep scripts in scripts/lua/<name>/; an install without scripts/lua/ uses scripts/<name>/.
+    """
     if manager_has_qol(home):
         raise ValueError("qol is installed by the add-on manager (addons/installed.txt); remove it there first")
     scripts = home / "scripts"
     if not scripts.is_dir():
         raise ValueError(f"not a Hailstone folder (no scripts/): {home}")
-    target = scripts / "qol"
+    target = (scripts / "lua" if (scripts / "lua").is_dir() else scripts) / "qol"
     if target.is_symlink() or (target.exists() and not (target / "init.lua").is_file()):
         raise ValueError(f"refusing to replace {target}: it does not look like this add-on")
     if target.exists():

@@ -1,8 +1,10 @@
--- FindWalk: a window of its own (opened with /findW) that lists the spawns in the zone. A search box, NPC / PC /
--- Corpse filters, columns that sort when their head is clicked (again to reverse, an arrow marks the sorted one) and a
--- Travel to button that targets the selected spawn and walks to it. The Role column (Merchant, Banker, Trainer) is
--- there only while the listed spawns have a role, and the window narrows when it goes. The spawn list, filtering and
--- sorting are in init.lua / core/findwalk.lua; this file only draws the rows it gets.
+-- FindWalk: a window of its own (opened with /findW) that lists the spawns and the zone lines in the zone. A search
+-- box, NPC / PC / Corpse / Zone filters, columns that sort when their head is clicked (again
+-- to reverse, an arrow marks the sorted one) and a Travel to button that targets the selected spawn and walks to it,
+-- or walks through the selected zone line. The Role column (Merchant, Banker, Trainer, Zone line) is there only while
+-- the listed rows have a role, and the window narrows when it goes. The spawn list, filtering and sorting are in
+-- init.lua / core/findwalk.lua; this file reads the zone exits (a UI function the plugin cannot call), sends them
+-- along and only draws the rows it gets.
 local hud = dofile("lib/hud.lua")
 local T = hud.T
 local C = T.color
@@ -59,19 +61,33 @@ local COL_ROLE, COL_LVL, COL_DIST, COL_GAP, ROW_PAD = 70, 40, 54, 10, 8
 -- The frame poll petchain.lua shares (the global qolFrameFlags) and this window's bit in its answer.
 local FRAME_FLAGS, FLAG_OPEN = "qolFrameFlags", 1
 
+-- The client's map functions: ZoneExits lists the current zone's zone lines, ZoneExitWalk walks through the nearest
+-- line to a zone (it needs the move capability). Absent on a client without them: then no zone lines are listed.
+-- `hs` is read through the window's globals, not with rawget: a plugin window's own globals only inherit it.
+local hsApi = hs
+local mapApi = type(hsApi) == "table" and type(hsApi.UI) == "table" and hsApi.UI.map or nil
+
+local function zoneExits()
+  if type(mapApi) ~= "table" or type(mapApi.ZoneExits) ~= "function" then return nil end
+  local ok, exits = pcall(mapApi.ZoneExits)
+  return ok and exits or nil
+end
+
 -- Stable hit ids, built once at load instead of concatenating on every frame.
 local HEAD_HITS = { name = "##fwhname", role = "##fwhrole", level = "##fwhlevel", dist = "##fwhdist" }
 
 local state = {
-  types = { npc = true, pc = false, corpse = false },
+  types = { npc = true, pc = false, corpse = false, zone = true },
   search = "", sort = "name", desc = false, -- A to Z at first
   rows = {}, total = 0, hasRole = false,
-  selected = nil, selectedName = nil, error = nil, barW = 0,
+  selected = nil, selectedName = nil, selectedZone = nil, error = nil, barW = 0,
   fetchedAt = nil, dirty = true, serial = nil, scrollTop = false, wasOpen = false,
 }
 
 local function fetch(qol)
-  local result = qol.findwalk_rows({ types = state.types, text = state.search, sort = state.sort, desc = state.desc })
+  local result = qol.findwalk_rows({
+    types = state.types, text = state.search, sort = state.sort, desc = state.desc, exits = zoneExits(),
+  })
   state.fetchedAt, state.dirty = ui.GetTime(), false
   if type(result) ~= "table" then return end
   state.rows, state.total, state.hasRole = result.rows or {}, result.total or 0, result.has_role == true
@@ -89,14 +105,31 @@ local function fetch(qol)
     for _, row in ipairs(state.rows) do
       if row.id == state.selected then found = true break end
     end
-    if not found then state.selected, state.selectedName = nil, nil end
+    if not found then state.selected, state.selectedName, state.selectedZone = nil, nil, nil end
   end
 end
 
--- Target the spawn and walk to it; a refusal is shown in the status line.
-local function travel(qol, id)
+-- Walk through the zone line to `zone` (a short name); a failure is shown in the status line.
+local function walkThrough(zone)
+  if type(mapApi) ~= "table" or type(mapApi.ZoneExitWalk) ~= "function" then
+    state.error = "This client cannot walk to zone lines."
+    return
+  end
+  local ok, x = pcall(mapApi.ZoneExitWalk, zone)
+  if not ok then state.error = "Command refused: " .. tostring(x)
+  elseif x == nil then state.error = "No way to that zone line from here."
+  else state.error = nil end
+end
+
+-- Target the spawn and walk to it, or walk through the zone line; a refusal is shown in the status line.
+local function travel(qol, id, zone)
+  if zone then return walkThrough(zone) end
   local result = qol.findwalk_travel(id)
   state.error = type(result) == "table" and not result.ok and (result.error or "Could not travel.") or nil
+end
+
+local function selectRow(row)
+  state.selected, state.selectedName, state.selectedZone, state.error = row.id, row.name, row.zone, nil
 end
 
 local function sortBy(key)
@@ -172,6 +205,8 @@ local function body(cx, cy, w, h, s, qol)
   checkbox("pc", "PC", "pc", "Show players")
   ui.SameLine(0, 14 * s)
   checkbox("corpse", "Corpse", "corpse", "Show corpses")
+  ui.SameLine(0, 14 * s)
+  checkbox("zone", "Zone", "zone", "Show zone lines")
 
   -- the panel: column heads over the list
   local px0, py0 = cx, y + (CHECK_H + GAP) * s
@@ -218,15 +253,13 @@ local function body(cx, cy, w, h, s, qol)
     local row = rows[i]
     local ry = oy + (i - 1) * rowH
     local selected = row.id == state.selected
-    if T.Hit(row.hit, ox, ry, right, ry + rowH) then
-      state.selected, state.selectedName, state.error = row.id, row.name, nil
-    end
+    if T.Hit(row.hit, ox, ry, right, ry + rowH) then selectRow(row) end
     local hovered = ui.IsItemHovered()
     -- a double click on a row is Travel to. It is asked apart from the hit box: that one reports a click on mouse up,
     -- while IsMouseDoubleClicked is true on the frame the mouse goes down (as the client's own list windows do).
     if hovered and ui.IsMouseDoubleClicked(ui.Mouse.Left) then
-      state.selected, state.selectedName, state.error = row.id, row.name, nil
-      travel(qol, row.id)
+      selectRow(row)
+      travel(qol, row.id, row.zone)
     end
     if selected then
       ui.DrawRectFilled(ox, ry, right, ry + rowH, C.accent[1], C.accent[2], C.accent[3], 0.22, 0)
@@ -237,7 +270,8 @@ local function body(cx, cy, w, h, s, qol)
       ui.DrawRectFilled(ox, ry, right, ry + rowH, C.ink[1], C.ink[2], C.ink[3], 0.06, 0)
     end
     local ty = ry + (rowH - textH) / 2
-    local nameColor = row.kind == "pc" and C.pet or (row.kind == "corpse" and C.gold or C.text)
+    local nameColor = row.kind == "pc" and C.pet or (row.kind == "corpse" and C.gold
+      or (row.kind == "zone" and C.accent or C.text))
     T.Text(nameX, ty, T.Fit(row.name, nameR - nameX, T.font.small), nameColor, T.font.small)
     if state.hasRole and row.role then
       local _, rh = T.TextSize(row.role, T.font.tiny)
@@ -246,6 +280,7 @@ local function body(cx, cy, w, h, s, qol)
     T.Text(lvlR, ty, row.level and tostring(row.level) or "\xE2\x80\x93", C.muted, T.font.small, "right")
     T.Text(distR, ty, row.dist and tostring(row.dist) or "\xE2\x80\x93", C.muted, T.font.small, "right")
     if hovered and row.trains then ui.SetTooltip("Trains " .. row.trains) end
+    if hovered and row.zone then ui.SetTooltip("Zone line to " .. row.name .. "; Travel to walks through it") end
   end
   ui.EndChild()
 
@@ -253,7 +288,12 @@ local function body(cx, cy, w, h, s, qol)
   local sy = py1 + GAP * s
   local _, stH = T.TextSize("Ag", T.font.tiny)
   local ty = sy + (STATUS_H * s - stH) / 2
-  local countText = string.format("%d of %d spawns", n, state.total)
+  local zones = 0
+  for _, row in ipairs(rows) do
+    if row.zone then zones = zones + 1 end
+  end
+  local countText = string.format("%d of %d spawns", n - zones, state.total)
+  if zones > 0 then countText = countText .. string.format(", %d zone %s", zones, zones == 1 and "line" or "lines") end
   T.Text(cx, ty, countText, C.faint, T.font.tiny)
   local right_text, right_color = "Nothing selected", C.faint
   if state.error then right_text, right_color = state.error, C.bad
@@ -266,9 +306,10 @@ local function body(cx, cy, w, h, s, qol)
   local enabled = state.selected ~= nil
   if T.Button("##fwtravel", cx, by, cx + w, by + BUTTON_H * s, s, "Travel to", {
     primary = true, enabled = enabled,
-    tooltip = enabled and "Target it and walk there (or double click a row)" or "Select something in the list first",
+    tooltip = enabled and "Target it and walk there, or walk through the zone line (or double click a row)"
+      or "Select something in the list first",
   }) then
-    travel(qol, state.selected)
+    travel(qol, state.selected, state.selectedZone)
   end
 end
 

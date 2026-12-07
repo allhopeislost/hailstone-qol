@@ -5,12 +5,16 @@
 -- beside their values, the game's tooltips on the names), and the description with its effects. Everything is the
 -- game's text (CItemDisplayWnd's children: the info lines, IDW_Row<r>Col<c>Stat / Value, IDW_Heroic<n>, the
 -- description STML); the Modified switch is the window's own button. The augment sockets are the window's socket
--- rows (UpdateAugmentSlots) with its buttons. After the additional information, other tiers of the same item can
--- be asked for through QoL; the client opens them in its own separate native item windows, never in this one.
+-- rows (UpdateAugmentSlots) with its buttons. Hailstone's item comparison (docs/item-compare.md) puts each stat's
+-- change for you beside the item's value, and the verdict and what it is compared with above the grid.
+-- QoL: a copy of the client's ui/modern/itemdisplay.lua (projecthailstone/hailstone-client main, 2026-12-07)
+-- with one addition, the Other versions controls (Project Triune) under the description. To update it, copy the
+-- client's file again and put the marked QoL block and its one call in body() back.
+local API = hs.UI
 local hud = dofile("lib/hud.lua")
 local W = dofile("lib/widgets.lua")
 local stml = dofile("lib/stml.lua")
-local SI = dofile("spellinfo.lua")
+local CL = dofile("lib/compare_lines.lua")
 local T = hud.T
 local C = T.color
 local INSTANCES = 6
@@ -18,67 +22,40 @@ local ROWS, INFO_LINES = 26, 12
 local RADIUS5, RADIUS7 = { radius = 5 }, { radius = 7 }
 
 -- The children's ids, made once (not concatenated again for every cell every frame).
-local INFO_IDS, HEROIC_IDS, CELL_IDS = {}, {}, {}
-for n = 1, INFO_LINES do INFO_IDS[n] = "IDW_ItemInfo" .. n end
+local INFO_IDS, RICH_INFO_IDS, HEROIC_IDS, CELL_IDS = {}, {}, {}, {}
+for n = 1, INFO_LINES do
+  INFO_IDS[n], RICH_INFO_IDS[n] = "IDW_ItemInfo" .. n, "IDW_ItemInfoRich" .. n
+end
 for n = 1, 13 do HEROIC_IDS[n] = "IDW_Heroic" .. n end
 for c = 1, 3 do
   CELL_IDS[c] = {}
-  for r = 1, ROWS do CELL_IDS[c][r] = { "IDW_Row" .. r .. "Col" .. c .. "Stat", "IDW_Row" .. r .. "Col" .. c .. "Value" } end
+  for r = 1, ROWS do
+    local p = "IDW_Row" .. r .. "Col" .. c
+    CELL_IDS[c][r] = { p .. "Stat", p .. "Value", p .. "Key" }
+  end
 end
--- The socket rows and their InvisibleButton ids, made once (the button id must not be concatenated per frame).
 local SOCKET_IDS = {}
-local SOCKET_BUTTON_IDS = {}
-local function socketIds(screen, item, desc)
-  local sock = "##sock" .. item
-  SOCKET_BUTTON_IDS[item] = sock
-  return { screen = screen, item = item, desc = desc, sock = sock }
-end
 for n = 1, 6 do
   local p = "IDW_Socket_Slot_" .. n
-  SOCKET_IDS[n] = socketIds(p .. "_Screen", p .. "_Item", p .. "_Description")
-end
--- the appearance socket is drawn separately but its button id is needed here too
-socketIds("IDW_Appearance_Socket_Screen", "IDW_Appearance_Socket_Item", "IDW_Appearance_Socket_Description")
-
--- Other item versions: NMS items use the base id + 1,000,000 for Enchanted and + 2,000,000 for
--- Legendary. Only those three tiers are accepted; there is no modulo or wrapping for other ids.
-local VERSION_STRIDE = 1000000
-local VERSION_TIERS = { "Base", "Enchanted", "Legendary" }
-
-local function versionTier(id)
-  if type(id) ~= "number" or id ~= id or id < 1 or id > 3 * VERSION_STRIDE - 1
-      or id % 1 ~= 0 then return nil end
-  local tier = id // VERSION_STRIDE
-  local base = id - tier * VERSION_STRIDE
-  if tier < 0 or tier > 2 or base < 1 then return nil end
-  return tier, base
-end
-
-local function versionTarget(base, tier) return base + tier * VERSION_STRIDE end
-
--- The Options → Plugins switch plus a lightweight eligibility check; without the plugin the controls stay hidden.
-local function versionsEnabled(plugin)
-  local fn = plugin and plugin.item_versions_available
-  if type(fn) ~= 'function' then return false end
-  local ok, enabled = pcall(fn)
-  return ok and enabled == true
+  SOCKET_IDS[n] = { screen = p .. "_Screen", item = p .. "_Item", desc = p .. "_Description" }
 end
 
 -- ---------------------------------------------------------------- reading the window
 local function trim(s) return (s or ""):match("^%s*(.-)%s*$") end
 
 local function childColor(win, id, default)
-  local r, g, b = eq.ChildColor(win, id)
+  local r, g, b = API.windows.ChildColor(win, id)
   return r and { r, g, b, 1 } or default
 end
 
--- The info lines the game filled: { text, color } (line 1 the name, line 2 the flags, then the rest).
+-- The info lines the game filled: { text, color, optional rich class list } (name, flags, then the rest).
 local function infoLines(win)
   local out = {}
   for n = 1, INFO_LINES do
     local id = INFO_IDS[n]
-    if eq.ChildShown(win, id) == false then break end
-    out[#out + 1] = { W.Text(win, id), childColor(win, id, C.text) }
+    if API.windows.ChildShown(win, id) == false then break end
+    local rich = n > 2 and W.Text(win, RICH_INFO_IDS[n]) or ""
+    out[#out + 1] = { W.Text(win, id), childColor(win, id, C.text), rich ~= "" and rich or nil }
   end
   return out
 end
@@ -92,13 +69,16 @@ for w in ("Charm Ear Head Face Neck Shoulder Shoulders Arms Back Wrist Range Han
 local function captioned(lines)
   local rows = {}
   for i = 3, #lines do
-    local text, color = trim(lines[i][1]), lines[i][2]
+    local text, color, rich = trim(lines[i][1]), lines[i][2], lines[i][3]
     if text ~= "" then
       local cap, rest = text:match("^([%a ]+):%s*(.*)$")
       local last = rows[#rows]
       local abbrevs = text:match("^[%u%s]+$") ~= nil
       if cap then
-        rows[#rows + 1] = { cap, rest, color, list = true }
+        rows[#rows + 1] = { cap, rest, color, list = true, classText = rich and rich:gsub("^Class:%s*", "") }
+      elseif last and last.classText and rich then
+        last.classText = last.classText .. " " .. rich
+        last[2] = last[2] .. " " .. text
       elseif last and last.list and abbrevs then
         last[2] = last[2] .. " " .. text
       else
@@ -108,37 +88,43 @@ local function captioned(lines)
       end
     end
   end
+  for _, row in ipairs(rows) do
+    if row.classText then row.classLine = stml.Parse(row.classText, row[3]) end
+  end
   return rows
 end
 
--- The stat grid by its columns: { { stat, value, color, tooltip, heroic } or false (a blank row between two
--- blocks) ... } per column, blanks only between cells.
+-- The stat grid by its columns: { { stat, value, color, tooltip, heroic, key } or false (a blank row between two
+-- blocks) ... } per column, blanks only between cells. key: the comparison's key for the row (the window's
+-- IDW_Row<r>Col<c>Key, Hailstone's), on the first row of that stat only (haste can take several), else nil.
 local function statColumns(win)
-  -- the heroic labels sit beside their values (eq.ChildRect: x by column, y by row, 16 pixels a row)
+  -- the heroic labels sit beside their values (hs.ChildRect: x by column, y by row, 16 pixels a row)
   local heroic = {}
-  local _, y1 = eq.ChildRect(win, "IDW_Row1Col1Stat")
+  local _, y1 = API.windows.ChildRect(win, "IDW_Row1Col1Stat")
   for n = 1, 13 do
     local id = HEROIC_IDS[n]
-    if eq.ChildShown(win, id) == false then break end
-    local x, y = eq.ChildRect(win, id)
+    if API.windows.ChildShown(win, id) == false then break end
+    local x, y = API.windows.ChildRect(win, id)
     if x and y1 then
       local col = x >= 360 and 3 or x >= 240 and 2 or 1
       local row = math.floor((y - y1) / 16 + 0.5) + 1
       heroic[row * 4 + col] = { trim(W.Text(win, id)), childColor(win, id, C.gold) }
     end
   end
-  local cols = {}
+  local cols, seen = {}, {}
   for c = 1, 3 do
     local list, gap = {}, false
     for r = 1, ROWS do
       local ids = CELL_IDS[c][r]
-      local sid, vid = ids[1], ids[2]
-      local stat = eq.ChildShown(win, sid) ~= false and trim(W.Text(win, sid)) or ""
+      local sid, vid, kid = ids[1], ids[2], ids[3]
+      local stat = API.windows.ChildShown(win, sid) ~= false and trim(W.Text(win, sid)) or ""
       if stat ~= "" then
         if gap and #list > 0 then list[#list + 1] = false end
         gap = false
+        local key = W.Text(win, kid)
+        if key == "" or seen[key] then key = nil else seen[key] = true end
         list[#list + 1] = { stat:gsub(":$", ""), trim(W.Text(win, vid)), childColor(win, vid, C.text),
-          eq.ChildTooltip(win, sid) or "", heroic[r * 4 + c] }
+          API.windows.ChildTooltip(win, sid) or "", heroic[r * 4 + c], key }
       else
         gap = true
       end
@@ -146,36 +132,6 @@ local function statColumns(win)
     if #list > 0 then cols[#cols + 1] = list end
   end
   return cols
-end
-
--- ---------------------------------------------------------------- other versions
--- A small status line per item window, set only by a click. The controls never change this window: the client
--- requests the real item id and opens it in its own native item window, which can offer its own other versions.
-local versionStatus = {}
-
-local function requestVersion(win, sourceId, base, tier)
-  local name = VERSION_TIERS[tier + 1]
-  local function fail(reason)
-    versionStatus[win] = { id = sourceId, text = 'Could not open the ' .. name .. ' item window: ' .. reason }
-  end
-  local plugin = eq.Plugin("script:qol")
-  local request = plugin and plugin.request_item_preview
-  if type(request) ~= "function" then
-    fail("QoL has no request_item_preview API.")
-    return
-  end
-  local ok, result = pcall(request, versionTarget(base, tier))
-  if not ok then
-    fail(tostring(result))
-    return
-  end
-  if type(result) ~= "table" or result.ok ~= true then
-    local reason = type(result) == "table" and result.error or "no result from QoL."
-    fail(tostring(reason))
-    return
-  end
-  -- inspect_item returns no acknowledgement: say only that the client was asked, not that a window opened.
-  versionStatus[win] = { id = sourceId, text = 'Asked the client to open the ' .. name .. ' item window.' }
 end
 
 -- ---------------------------------------------------------------- drawing
@@ -213,8 +169,14 @@ local function flags(text, s, width)
   return x0
 end
 
--- One "name  value +heroic" line of a stat column, `w` wide.
-local function statLine(cell, w, s)
+-- The colours of a comparison's kinds (compare_lines.lua), read as drawn: the palette may change.
+local CMP_KIND = { good = "good", bad = "bad", mixed = "gold", muted = "muted", text = "text" }
+local function kindColor(kind) return C[CMP_KIND[kind] or "text"] or C.text end
+
+-- One "name  value +heroic  change" line of a stat column, `w` wide. deltas: the comparison's changes by key
+-- (compare_lines.lua byKey), or nil; the change for the row's stat goes at the right, its before and after in the
+-- row's tooltip.
+local function statLine(cell, w, s, deltas)
   local x, y = ui.GetCursorScreenPos()
   local _, th = T.TextSize("Ag", T.font.small)
   ui.Dummy(w, th + 3 * s)
@@ -222,15 +184,24 @@ local function statLine(cell, w, s)
   if hov then ui.DrawRectFilled(x - 3 * s, y, x + w + 3 * s, y + th + 3 * s, C.ink[1], C.ink[2], C.ink[3], 0.05, 4 * s) end
   T.Text(x, y + 1 * s, cell[1], C.muted, T.font.small)
   local right = x + w
+  local ch = deltas and cell[6] and deltas[cell[6]]
+  if ch then
+    local dw = T.Text(right, y + 1 * s, CL.signed(ch.key, ch.delta), kindColor(CL.kind(ch)), T.font.small, "right")
+    right = right - dw - 6 * s
+  end
   if cell[5] and cell[5][1] ~= "" then
     local hw = T.Text(right, y + 1 * s, cell[5][1], cell[5][2], T.font.small, "right")
     right = right - hw - 4 * s
   end
   T.Text(right, y + 1 * s, cell[2], cell[3], T.font.small, "right")
-  if hov and cell[4] ~= "" then ui.SetTooltip(cell[4]) end
+  if hov then
+    local tip = cell[4]
+    if ch then tip = (tip ~= "" and (tip .. "\n") or "") .. "Yours: " .. CL.change(ch) end
+    if tip ~= "" then ui.SetTooltip(tip) end
+  end
 end
 
-local function statGrid(cols, s, width)
+local function statGrid(cols, s, width, deltas)
   if #cols == 0 then return end
   local gap = 18 * s
   local fit = math.max(1, math.min(#cols, math.floor((width + gap) / (150 * s + gap))))
@@ -260,7 +231,7 @@ local function statGrid(cols, s, width)
     local gx = x0 + (g - 1) * (cw + gap)
     ui.SetCursorScreenPos(gx, y0)
     for i, cell in ipairs(list) do
-      if cell then statLine(cell, cw, s)
+      if cell then statLine(cell, cw, s, deltas)
       elseif i < #list then ui.Dummy(cw, th * 0.5) end
       ui.SetCursorScreenPos(gx, select(2, ui.GetCursorScreenPos()))
     end
@@ -276,15 +247,13 @@ local stmlCache = {}
 local function description(win, raw, width)
   local c = stmlCache[win]
   if not c or c.raw ~= raw then
-    c = { raw = raw, lines = stml.Lines(raw, C.text) }
+    -- (the link handler is made with the lines, not once a line a frame)
+    c = { raw = raw, lines = stml.Lines(raw, C.text),
+      onLink = function(link) API.windows.StmlLink(win, "ItemDescription", link[1], link[2]) end }
     stmlCache[win] = c
   end
-  local onLink = c.onLink
-  if not onLink then
-    onLink = function(link) eq.StmlLink(win, "ItemDescription", link[1], link[2]) end
-    c.onLink = onLink
-  end
-  for _, line in ipairs(c.lines) do stml.DrawLine(line, width, onLink) end
+  local key = stml.FontKey() -- (once, not once a line)
+  for _, line in ipairs(c.lines) do stml.DrawLine(line, width, c.onLink, key) end
   return #c.lines
 end
 
@@ -299,51 +268,43 @@ local function socketText(win, id, width)
   local key = win .. "\0" .. id
   local c = socketCache[key]
   if not c or c.raw ~= raw then
-    c = { raw = raw, lines = stml.Lines(raw, C.text) }
+    c = { raw = raw, lines = stml.Lines(raw, C.text), onLink = function(link) API.windows.StmlLink(win, id, link[1], link[2]) end }
     socketCache[key] = c
   end
-  local onLink = c.onLink
-  if not onLink then
-    onLink = function(link) eq.StmlLink(win, id, link[1], link[2]) end
-    c.onLink = onLink
-  end
-  for _, line in ipairs(c.lines) do stml.DrawLine(line, width, onLink) end
+  local key = stml.FontKey() -- (once, not once a line)
+  for _, line in ipairs(c.lines) do stml.DrawLine(line, width, c.onLink, key) end
 end
 
-local sendCache = {}
 local function socketButton(win, id, size, s)
   local x, y = ui.GetCursorScreenPos()
-  ui.InvisibleButton(SOCKET_BUTTON_IDS[id], size, size)
+  ui.InvisibleButton("##sock" .. id, size, size)
   local key, hov = ui.GetItemID(), ui.IsItemHovered()
-  local tex, u0, v0, u1, v1 = eq.ChildArt(win, id, "decal")
+  local tex, u0, v0, u1, v1 = API.windows.ChildArt(win, id, "decal")
   if tex == false or type(tex) == "string" then tex = nil end
   T.Icon(x, y, size, s, tex, u0, v0, u1, v1, hov and C.accent or nil, RADIUS5)
-  local ck = win .. "\0" .. id
-  local send = sendCache[ck]
-  if not send then
-    send = function(phase, outside) eq.ClickChild(win, id, phase, outside) end
-    sendCache[ck] = send
-  end
-  if ui.IsItemClicked(ui.Mouse.Left) then
-    send("left")
-  elseif ui.IsItemClicked(ui.Mouse.Right) and not ui.GetIO().alt then
-    T.RightPressStart(key, send)
-  end
-  T.RightPressFrame(key, send, hov)
-  if hov then
-    local tip = eq.ChildTooltip(win, id)
-    if tip and tip ~= "" then ui.SetTooltip(tip) end
-  end
+  if ui.IsItemClicked(ui.Mouse.Left) then API.windows.ClickChild(win, id, "left") end
+  return key, hov
 end
 
 local function socketRow(win, item, desc, s, width)
   local size = 22 * s
   local x, y = ui.GetCursorScreenPos()
-  socketButton(win, item, size, s)
+  local key, iconHovered = socketButton(win, item, size, s)
   ui.SetCursorScreenPos(x + size + 8 * s, y + 3 * s)
   ui.BeginGroup()
   socketText(win, desc, width - size - 8 * s)
   ui.EndGroup()
+  local hovered = iconHovered or ui.IsItemHovered()
+  local function send(phase, outside) API.windows.ClickChild(win, item, phase, outside) end
+  if hovered and ui.IsMouseClicked(ui.Mouse.Right) and not ui.GetIO().alt then
+    T.TakeRightClick() -- The item window would open its own menu before the socket receives mouse-up.
+    T.RightPressStart(key, send)
+  end
+  T.RightPressFrame(key, send, hovered)
+  if hovered then
+    local tip = API.windows.ChildTooltip(win, item)
+    if tip and tip ~= "" then ui.SetTooltip(tip) end
+  end
   local _, ny = ui.GetCursorScreenPos()
   ui.SetCursorScreenPos(x, math.max(ny, y + size) + 3 * s)
 end
@@ -373,10 +334,10 @@ end
 -- every line and cell, so they are read again only when what the body reads every frame anyway changes (the item's
 -- icon, the Modified label, the description) or its name line does, when the Modified box is clicked here, and
 -- otherwise every REREAD seconds (the game builds a shown item's display again at most once a second).
-local REREAD = 0.5
+local REREAD = 0.25
 local parsed = {}
 local function readItem(win, mod, desc, tex, u0, v0)
-  local name = eq.WindowText(win, INFO_IDS[1])
+  local name = API.windows.Text(win, INFO_IDS[1])
   local now = ui.GetTime()
   local p = parsed[win]
   if p and p.name == name and p.mod == mod and p.desc == desc and p.tex == tex and p.u0 == u0 and p.v0 == v0
@@ -390,15 +351,197 @@ local function readItem(win, mod, desc, tex, u0, v0)
   return p
 end
 
--- Heading, the two buttons for the other tiers and, after a click only, a small status line. The item's
--- current tier is not offered; narrow windows put each button on its own row instead of clipping it.
-local function versionControls(win, sourceId, plugin, s, width)
+-- ---------------------------------------------------------------- comparison
+-- Hailstone: the item against what you wear (hs.CompareSlotItem over the window's Hailstone_Item;
+-- docs/item-compare.md). Each stat's change goes beside its value in the grid; above the grid the verdict, what it
+-- is compared with (a button per slot when it fits two: ears, wrists, rings); below it the changes the grid has no
+-- row for (a stat only what you wear now has), the weapon, the effects gained and lost, and the notes.
+-- The comparison is asked for again only when the item's name line or icon changes, or every COMPARE_REREAD
+-- seconds (what you wear changes); its pieces are made again only with it, the slot shown or the grid's keys.
+local compareIndex = {} -- [win] = the slot shown
+local compareCache = {} -- [win] = { at, name, tex, u0, v0, c, parts, deltas, index, cols }
+local COMPARE_REREAD = 0.5
+
+-- The comparison's cache for the window, its pieces made for the grid `cols`; nil when there is none to show.
+local function comparisonFor(win, item)
+  if API.settings.Option("item_compare") == 0 then return nil end
+  local now = ui.GetTime()
+  local k = compareCache[win]
+  if not k then k = { at = -math.huge }; compareCache[win] = k end
+  if k.name ~= item.name or k.tex ~= item.tex or k.u0 ~= item.u0 or k.v0 ~= item.v0
+      or now - k.at >= COMPARE_REREAD or now < k.at then
+    k.c, k.parts = API.compare.SlotItem(win, "Hailstone_Item"), nil
+    k.at, k.name, k.tex, k.u0, k.v0 = now, item.name, item.tex, item.u0, item.v0
+  end
+  local c = k.c
+  if not c then return nil end
+  local index = compareIndex[win] or 1
+  if index > #c.slots then index = 1 end
+  if not k.parts or k.index ~= index or k.cols ~= item.cols then
+    local skip = {}
+    for _, col in ipairs(item.cols) do
+      for _, cell in ipairs(col) do if cell and cell[6] then skip[cell[6]] = true end end
+    end
+    k.parts = CL.parts(c, index, { full = true, skip = skip })
+    k.deltas = CL.byKey(k.parts.slot)
+    k.index, k.cols = index, item.cols
+  end
+  return k
+end
+
+local function verdictChip(text, color, s)
+  local tw, th = T.TextSize(text, T.font.small)
+  local x, y = ui.GetCursorScreenPos()
+  local pw, ph = 7 * s, 1 * s
+  ui.DrawRectFilled(x, y, x + tw + 2 * pw, y + th + 2 * ph, color[1], color[2], color[3], 0.18, 9 * s)
+  T.Text(x + pw, y + ph, text, color, T.font.small)
+  ui.Dummy(tw + 2 * pw, th + 2 * ph)
+end
+
+-- Above the grid: the verdict as a chip, then "vs your X (Slot)", then the slots to choose between.
+local function comparisonHeader(win, k, s)
+  local p, c = k.parts, k.c
+  local verdict = API.settings.Option("item_compare_verdict") ~= 0
+  local any = false
+  if p.cantUse then
+    verdictChip(p.cantUse, kindColor("bad"), s)
+    any = true
+  elseif verdict and p.verdict then
+    verdictChip(p.verdict[1], kindColor(p.verdict[2]), s)
+    any = true
+  end
+  ui.PushFont(T.font.small)
+  if any then
+    ui.SameLine(0, 8 * s)
+    local cx, cy = ui.GetCursorScreenPos()
+    ui.SetCursorScreenPos(cx, cy + 1 * s) -- the chip's padding: the text on its line
+  end
+  ui.PushTextWrapPos(0)
+  ui.TextColored(C.muted[1], C.muted[2], C.muted[3], 1, p.against and ("vs " .. p.against) or p.heading)
+  ui.PopTextWrapPos()
+  if #c.slots > 1 then
+    for n, slot in ipairs(c.slots) do
+      if n > 1 then ui.SameLine() end
+      local label = slot.slotName .. "##cmp" .. n
+      if ui.Selectable(label, n == k.index, 0, (ui.CalcTextSize(slot.slotName)), 0) then compareIndex[win] = n end
+    end
+  end
+  ui.PopFont()
+  ui.Dummy(0, 2 * s)
+end
+
+-- Below the grid: the changes it has no row for (as "+5 STR", side by side as they fit), then the other lines.
+local function comparisonRest(k, s, width)
+  local p = k.parts
+  if not p.slot then return end
+  ui.PushFont(T.font.small)
+  if #p.changes > 0 then
+    ui.Dummy(0, 2 * s)
+    local x0 = ui.GetCursorScreenPos()
+    local used, gap = 0, 12 * s
+    for i, ch in ipairs(p.changes) do
+      local text = CL.short(ch)
+      local tw = T.TextSize(text, T.font.small)
+      if i > 1 and used + gap + tw <= width then ui.SameLine(0, gap)
+      else
+        if i > 1 then ui.SetCursorScreenPos(x0, select(2, ui.GetCursorScreenPos())) end
+        used = 0
+      end
+      local col = kindColor(CL.kind(ch))
+      ui.TextColored(col[1], col[2], col[3], 1, text)
+      if ui.IsItemHovered() then ui.SetTooltip("Yours: " .. CL.change(ch)) end
+      used = used + (used > 0 and gap or 0) + tw
+    end
+  end
+  if p.none and #p.extra == 0 then
+    ui.TextColored(C.muted[1], C.muted[2], C.muted[3], 1, "No change to your stats")
+  end
+  ui.PushTextWrapPos(0)
+  for _, e in ipairs(p.extra) do
+    local col = kindColor(e[2])
+    ui.TextColored(col[1], col[2], col[3], 1, e[1])
+  end
+  ui.PopTextWrapPos()
+  ui.PopFont()
+end
+
+-- ---------------------------------------------------------------- QoL: other item versions
+-- The only part of this file that is QoL's own; everything else is the client's stock item display, copied as is.
+-- NMS items use the base id + 1,000,000 for Enchanted and + 2,000,000 for Legendary. Only those three tiers are
+-- accepted; there is no modulo or wrapping for other ids. The client opens the other tier in its own separate
+-- native item window; these controls never change this window.
+local VERSION_STRIDE = 1000000
+local VERSION_TIERS = { "Base", "Enchanted", "Legendary" }
+
+local function versionTier(id)
+  if type(id) ~= "number" or id ~= id or id < 1 or id > 3 * VERSION_STRIDE - 1
+      or id % 1 ~= 0 then return nil end
+  local tier = id // VERSION_STRIDE
+  local base = id - tier * VERSION_STRIDE
+  if tier < 0 or tier > 2 or base < 1 then return nil end
+  return tier, base
+end
+
+local function versionTarget(base, tier) return base + tier * VERSION_STRIDE end
+
+-- QoL's plugin functions (init.lua), or nil while QoL is not loaded.
+local function qolPlugin()
+  local find = (type(hs) == "table" and hs.Plugin) or (type(eq) == "table" and eq.Plugin)
+  if type(find) ~= "function" then return nil end
+  local ok, plugin = pcall(find, "script:qol")
+  return ok and plugin or nil
+end
+
+-- The id of the item display instance `instance` shows, or nil.
+local function displayedItemId(instance)
+  local read = (type(hs) == "table" and hs.DisplayItemData) or (type(eq) == "table" and eq.DisplayItemData)
+  if type(read) ~= "function" then return nil end
+  local ok, data = pcall(read, instance)
+  return ok and type(data) == "table" and data.id or nil
+end
+
+-- The Options → Plugins switch plus a lightweight eligibility check; without the plugin the controls stay hidden.
+local function versionsEnabled(plugin)
+  local fn = plugin and plugin.item_versions_available
+  if type(fn) ~= "function" then return false end
+  local ok, enabled = pcall(fn)
+  return ok and enabled == true
+end
+
+-- A small status line per item window, set only by a click.
+local versionStatus = {}
+
+local function requestVersion(win, plugin, sourceId, base, tier)
+  local name = VERSION_TIERS[tier + 1]
+  local function fail(reason)
+    versionStatus[win] = { id = sourceId, text = "Could not open the " .. name .. " item window: " .. reason }
+  end
+  local request = plugin and plugin.request_item_preview
+  if type(request) ~= "function" then
+    fail("QoL has no request_item_preview API.")
+    return
+  end
+  local ok, result = pcall(request, versionTarget(base, tier))
+  if not ok then
+    fail(tostring(result))
+    return
+  end
+  if type(result) ~= "table" or result.ok ~= true then
+    fail(tostring(type(result) == "table" and result.error or "no result from QoL."))
+    return
+  end
+  -- inspect_item returns no acknowledgement: say only that the client was asked, not that a window opened.
+  versionStatus[win] = { id = sourceId, text = "Asked the client to open the " .. name .. " item window." }
+end
+
+-- Heading, the two buttons for the other tiers and, after a click only, a small status line. The item's current
+-- tier is not offered; narrow windows put each button on its own row instead of clipping it.
+local function versionControls(win, instance, s, width)
+  local sourceId = displayedItemId(instance)
   local tier, base = versionTier(sourceId)
   local status = versionStatus[win]
-  if status and status.id ~= sourceId then
-    versionStatus[win] = nil
-    status = nil
-  end
+  if status and status.id ~= sourceId then versionStatus[win], status = nil, nil end
+  local plugin = tier and qolPlugin()
   if not tier or not versionsEnabled(plugin) then
     versionStatus[win] = nil
     return
@@ -420,12 +563,11 @@ local function versionControls(win, sourceId, plugin, s, width)
   local height = 18 * s
   local bottom = y
   if total > width then
-    -- narrow: one button per row, still wrapped in the window
     for _, item in ipairs(items) do
       local bw = math.min(item.width, width)
       if T.Button("##itemversion" .. item.tier, x, bottom, x + bw, bottom + height, s, item.label,
           { enabled = true }) then
-        requestVersion(win, sourceId, base, item.tier)
+        requestVersion(win, plugin, sourceId, base, item.tier)
       end
       bottom = bottom + height + 4 * s
     end
@@ -434,7 +576,7 @@ local function versionControls(win, sourceId, plugin, s, width)
     for _, item in ipairs(items) do
       if T.Button("##itemversion" .. item.tier, bx, y, bx + item.width, y + height, s, item.label,
           { enabled = true }) then
-        requestVersion(win, sourceId, base, item.tier)
+        requestVersion(win, plugin, sourceId, base, item.tier)
       end
       bx = bx + item.width + gap
     end
@@ -446,151 +588,24 @@ local function versionControls(win, sourceId, plugin, s, width)
   ui.PopFont()
 end
 
--- The item-information switch lives in the plugin's persisted settings (qol.lua), not in ui.GetSetting.
--- All six windows share one read per frame. Checking it before the per-id caches are touched keeps a
--- cached result hidden while the option is off, and keeps an item first seen while it was off from being
--- frozen as "no data" when it is turned on. item_spell_info is gated by this same switch, not spell_info.
-local optionFrame, itemInfoOn = -1, false
-local function itemInfoEnabled(plugin)
-  local frame = ui.GetFrameCount()
-  if frame ~= optionFrame then
-    optionFrame = frame
-    local fn = plugin and plugin.display_options
-    local ok, opts = false, nil
-    if type(fn) == 'function' then ok, opts = pcall(fn) end
-    itemInfoOn = ok and type(opts) == 'table' and opts.item_info == true
-  end
-  return itemInfoOn
-end
-
--- The game's English info string depends only on the item's id, so build it once per id rather than every
--- frame. A sentinel records a nil result so an unchanged id is not re-fetched when the plugin has no text.
-local INFO_NIL = {}
-local infoCache = {}
-local function itemInfo(plugin, data, enabled)
-  if not enabled or not plugin or not data then return nil end
-  local id = data.id
-  if id == nil then return plugin.item_info(data) end
-  local cached = infoCache[id]
-  if cached == nil then
-    cached = plugin.item_info(data)
-    infoCache[id] = cached == nil and INFO_NIL or cached
-  end
-  if cached == INFO_NIL then return nil end
-  return cached
-end
-
--- The item's spell (focus, proc, worn, click or scroll: the plugin picks it) in the spell window's layout. The
--- plugin call is cached per item id like itemInfo (a nil result too), the prepared effects and metadata per spell
--- id; the per-frame drawing consumes a copy of the fields. No plugin, no function or nil: no section.
-local spellByItem, spellPrepared = {}, {}
-local function itemSpell(plugin, data, enabled)
-  if not enabled then return nil end
-  local fn = plugin and plugin.item_spell_info
-  if type(fn) ~= "function" or type(data) ~= "table" then return nil end
-  local key = data.id
-  local view
-  if key ~= nil then view = spellByItem[key] end -- false: cached "no spell"
-  if view == nil then
-    local ok, result = pcall(fn, data)
-    view = ok and type(result) == "table" and type(result.id) == "number" and result or false
-    if key ~= nil then spellByItem[key] = view end
-  end
-  if not view then return nil end
-  local entry = spellPrepared[view.id]
-  if not entry then
-    local fields, other = SI.metadata(view.metadata)
-    local name = type(view.name) == "string" and view.name ~= "" and view.name or nil
-    local kind = type(view.kind) == "string" and view.kind ~= "" and view.kind or nil
-    entry = { name = name or kind or "Spell", kind = name and kind or nil, ordered = SI.prepareEffects(view.effects),
-      fields = fields, other = other }
-    spellPrepared[view.id] = entry
-  end
-  -- The proc details belong to the item, not the spell, so they come from the per-item view.
-  local proc = {
-    rate = type(view.procRate) == "string" and view.procRate ~= "" and view.procRate or nil,
-    level = type(view.procLevel) == "number" and view.procLevel or nil,
-    modifier = type(view.procRateModifier) == "number" and view.procRateModifier or nil,
-  }
-  return entry, proc
-end
-
--- MacroQuest's ItemDisplay proc line: "Procs at level N", red (its #FF4040) when the player is below it, then
--- " (Proc rate modifier: N)" when the rate is not normal. The level text is blue otherwise, like the add-on's
--- other extra details. The player's level is read per frame; unknown means not red.
-local PROC_LEVEL_LOW_COLOR = { 1, 0.25, 0.25, 1 }
-local function procLevelLine(plugin, proc)
-  local fn = plugin and plugin.player_level
-  local ok, playerLevel = false, nil
-  if type(fn) == "function" then ok, playerLevel = pcall(fn) end
-  local tooLow = ok and type(playerLevel) == "number" and proc.level > playerLevel
-  local levelText = ("Procs at level %d"):format(proc.level)
-  local c, x = tooLow and PROC_LEVEL_LOW_COLOR or SI.EXTRA_COLOR, SI.EXTRA_COLOR
-  ui.TextColored(c[1], c[2], c[3], c[4], levelText)
-  if proc.modifier then
-    ui.SameLine(0, 0)
-    ui.TextColored(x[1], x[2], x[3], x[4], (" (Proc rate modifier: %d)"):format(proc.modifier))
-  end
-end
-
-local function spellSection(entry, proc, plugin, s, width)
-  W.Heading("Spell info")
-  ui.PushFont(T.font.small)
-  local pad = 8 * s
-  local x, y = ui.GetCursorScreenPos()
-  local inner = math.max(1, width - 2 * pad)
-  ui.SetCursorScreenPos(x + pad, y + pad)
-  ui.BeginGroup()
-  SI.colored(entry.name, SI.EXTRA_COLOR)
-  -- A proc line already names the kind, so it replaces the "Proc" line instead of repeating it. With a level
-  -- (a client that sends procLevel) it is MacroQuest's line; with only a rate (an older client) "Proc rate: ...".
-  -- Blue like the other extra details the add-on adds (effect values, timing).
-  if proc and proc.level then
-    procLevelLine(plugin, proc)
-  elseif proc and proc.rate then
-    SI.colored(proc.rate, SI.EXTRA_COLOR)
-  elseif entry.kind then
-    SI.colored(entry.kind, C.muted)
-  end
-  local fields = SI.shallowCopy(entry.fields)
-  SI.metadataLine(fields, SI.META_SUMMARY, C.text)
-  SI.drawEffects(entry.ordered, inner, s)
-  ui.Dummy(0, 6 * s)
-  SI.drawMetadata(fields, entry.other, false)
-  ui.Dummy(0, 6 * s)
-  SI.drawMetadata(fields, entry.other, true)
-  ui.EndGroup()
-  local _, bottom = ui.GetCursorScreenPos()
-  ui.DrawRectFilled(x, y, x + width, bottom + pad, C.ink[1], C.ink[2], C.ink[3], 0.04, 6 * s)
-  ui.SetCursorScreenPos(x, bottom + pad)
-  ui.Dummy(width, 0)
-  ui.PopFont()
-end
-
 local function body(win, w, h, s)
-  local instance = tonumber(win:match("#(%d+)$")) or 1
-  local plugin = eq.Plugin("script:qol")
-  local data = eq.DisplayItemData and eq.DisplayItemData(instance)
-  local detailsOn = itemInfoEnabled(plugin)
-
-  local tex, u0, v0, u1, v1 = eq.ChildArt(win, "IconButton", "decal")
+  local tex, u0, v0, u1, v1 = API.windows.ChildArt(win, "IconButton", "decal")
   local mod = trim(W.Text(win, "IDW_ModButtonLabel"))
   local descRaw = W.Text(win, "ItemDescription")
   local item = readItem(win, mod, descRaw, tex, u0, v0)
   local lines = item.lines
-  -- header: this window's item icon and name, always read live
+  -- header: the icon, the name in the game's colour, the flags
   local x, y = ui.GetCursorScreenPos()
   local icon = 44 * s
   if tex == false then tex = nil end
   T.Icon(x, y, icon, s, tex, u0, v0, u1, v1, nil, RADIUS7)
-  ui.SetCursorScreenPos(x, y)
-  local iconClicked = ui.InvisibleButton("##linkicon", icon, icon)
-  T.HoverFx(x, y, x + icon, y + icon, s, 7)
   -- the stock window's icon button: a click links the item into the chat window you last used (or the one set to
   -- Always Chat Here)
-  if iconClicked then eq.ClickChild(win, "IconButton", "left") end
+  ui.SetCursorScreenPos(x, y)
+  if ui.InvisibleButton("##linkicon", icon, icon) then API.windows.ClickChild(win, "IconButton", "left") end
+  T.HoverFx(x, y, x + icon, y + icon, s, 7)
   if ui.IsItemHovered() then ui.SetTooltip("Click to link this item in chat") end
-  local name = lines[1] or { eq.WindowTitle(win) or "", C.text }
+  local name = lines[1] or { API.windows.Title(win) or "", C.text }
   local tx = x + icon + 10 * s
   ui.SetCursorScreenPos(tx, y)
   ui.PushFont(T.font.large)
@@ -608,6 +623,9 @@ local function body(win, w, h, s)
   end
   local _, cy = ui.GetCursorScreenPos()
   ui.SetCursorScreenPos(x, math.max(cy, y + icon) + 6 * s)
+  if API.evolving.CanTransferDisplayed(win) then
+    if ui.Button("Transfer evolving experience##evolve", -1, 0) then API.evolving.OpenFromDisplay(win) end
+  end
 
   -- the rest scrolls
   ui.BeginChild("##idbody", 0, 0, false)
@@ -622,25 +640,30 @@ local function body(win, w, h, s)
       T.Text(rx, ry + 1 * s, r[1], C.muted, T.font.small)
       ui.SetCursorScreenPos(rx + capW, ry)
       ui.PushFont(T.font.small)
-      ui.PushTextWrapPos(0)
-      ui.TextColored(r[3][1], r[3][2], r[3][3], 1, r[2])
-      ui.PopTextWrapPos()
+      if r.classLine then
+        stml.DrawLine(r.classLine, math.max(1, cw - capW))
+      else
+        ui.PushTextWrapPos(0)
+        ui.TextColored(r[3][1], r[3][2], r[3][3], 1, r[2])
+        ui.PopTextWrapPos()
+      end
       ui.PopFont()
       local _, ny = ui.GetCursorScreenPos()
       ui.SetCursorScreenPos(rx, ny + 1 * s)
     end
   end
   local cols = item.cols
-  if #cols > 0 then
-    W.Heading("Stats")
-    statGrid(cols, s, cw)
-  end
-  if mod ~= "" and eq.ChildShown(win, "IDW_ModButton") ~= false then
+  local cmp = comparisonFor(win, item)
+  if #cols > 0 or cmp then W.Heading("Stats") end
+  if cmp then comparisonHeader(win, cmp, s) end
+  if #cols > 0 then statGrid(cols, s, cw, cmp and cmp.deltas) end
+  if cmp then comparisonRest(cmp, s, cw) end
+  if mod ~= "" and API.windows.ChildShown(win, "IDW_ModButton") ~= false then
     -- the window's Modified button: its label says which values the grid shows
     ui.Dummy(0, 2 * s)
     local _, changed = ui.Checkbox("Modified values##mod", mod:lower() == "modified")
     if changed then
-      eq.ClickChild(win, "IDW_ModButton", "left")
+      API.windows.ClickChild(win, "IDW_ModButton", "left")
       parsed[win] = nil
     end
     if ui.IsItemHovered() then
@@ -655,16 +678,7 @@ local function body(win, w, h, s)
     description(win, descRaw, cw)
     ui.PopFont()
   end
-  local extra = itemInfo(plugin, data, detailsOn)
-  if extra then
-    W.Heading("Additional information")
-    ui.PushFont(T.font.small)
-    ui.TextWrapped(extra)
-    ui.PopFont()
-  end
-  local spell, proc = itemSpell(plugin, data, detailsOn)
-  if spell then spellSection(spell, proc, plugin, s, cw) end
-  if type(data) == "table" then versionControls(win, data.id, plugin, s, cw) end
+  versionControls(win, tonumber(win:match("#(%d+)$")) or 1, s, cw) -- QoL
   ui.Dummy(0, 4 * s)
   ui.EndChild()
 end
@@ -682,7 +696,7 @@ for i = 1, INSTANCES do
   }
   local function draw(x, y, w, h, s) body(window, w, h, s) end
   ui.window(title, function()
-    if not eq.InGame() then return end
+    if not API.session.InGame() then return end
     hud.Dialog(window, title, opts, draw)
   end)
 end

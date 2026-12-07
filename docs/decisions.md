@@ -819,3 +819,67 @@ adapters wrapped the client's map functions in the add-on's script environment (
 its reload rules go with them. One switch fewer and less to maintain.
 Accepted behaviour change: the client's target line is off until the player turns it on.
 Rules out: keeping both (two lines and two switches for the same thing).
+
+## D068 Pet buffs are part of the QoL add-on
+Status: Accepted
+Recorded: 2026-12-02
+Supersedes: the standalone `petbuffs` script, which stays as it was
+Decision: The reviewed standalone Pet Buffs script is ported into `core/petbuffs.lua` with one feature option,
+`pet_buffs` (on by default), one menu entry and one `/petbuffs` command. The pass is a state machine advanced from
+the `frame()` UI function (targeting, gems, preparing, busy, land, retry, next pet), throttled with `TICK_MS`;
+every wait is a deadline on `mq.gettime()`, with the source's per-step timeouts and the 240 s pass cap kept as named
+constants. There is no `mq.delay`, coroutine or busy wait, so no plugin call is blocked. A check reuses the same
+targeting step with `check` mode and casts nothing. The option is read only while a pass or check is running; turning
+it off during one stops it at the next tick, restoring the target as `/petbuffs stop` does.
+Why: One add-on, one install and one option panel instead of a second script with its own main loop; the add-on
+already has the `target`, `commands`, `read` and `chat` capabilities the pass needs. The standalone script was
+reviewed and works in game, so its behaviour is ported rather than redesigned.
+Accepted behaviour change: event-based fizzle detection (`mq.event` for interrupted / fizzled / did not take hold /
+too distracted) is gone, because QoL's capability ceiling has no `events`. With target buffs the pet's buff list
+decides; a cast that does not show up there is retried as "did not land". In blind mode a cast that was seen is
+trusted, and a fizzle cannot be told apart from a landed cast there; a code comment and the README say so.
+Rules out: a second main loop or `mq.delay` in the add-on; a separate switch for blind mode (the server's target
+buff data decides); keeping `/petbuffs` in both scripts (the README tells players to stop the standalone one).
+
+## D069 FindWalk lists zone lines
+Status: Accepted
+Recorded: 2026-12-03
+Supersedes: D024 (only where it says FindWalk does not list zone lines)
+Decision: FindWalk lists the current zone's zone lines next to the spawns, one row per zone they lead to: the long
+name in the accent colour, role "Zone line", no level, the flat distance to the nearest edge of the lines. They are
+always listed, whatever the NPC / PC / Corpse filters say, and the search matches the long name, the short name and
+"zone line". The window reads `hs.UI.map.ZoneExits()` (a UI function the plugin cannot call) and sends the exits to
+`findwalk_rows`, where `core/findwalk.lua` checks every field and sorts them with the spawns; a row's id is the zone
+id made negative. Travel to (or a double click) on a zone line calls `hs.UI.map.ZoneExitWalk(zone)`, which walks
+through the nearest line; it targets nothing. The status line counts zone lines apart from the spawns.
+Why: The client now has the zone exits for UI scripts (its map's World view uses them). No new capability: the walk
+needs `move`, which Travel to already has.
+Rules out: A filter or an option for zone lines (as few switches as possible); reading zone lines in `init.lua`.
+
+## D070 FindWalk has a Zone filter
+Status: Accepted
+Recorded: 2026-12-05
+Supersedes: D069 (only where it says zone lines are always listed and rules out a filter for them)
+Decision: FindWalk's filters are NPC / PC / Corpse / Zone. Zone is on when the window opens and, like the others, is
+not saved. Zone alone lists only the zone lines.
+Why: The player asked to see only the zone lines. A filter next to the others adds no option to Options -> Plugins.
+Rules out: An option or a saved filter for it.
+
+## D071 Target levels, the spell window and item details are the client's
+Status: Accepted
+Recorded: 2026-12-07
+Supersedes: every earlier decision about target levels and class, the spell display, the item display's
+additional information and its spell section (only where they say QoL provides them)
+Decision: QoL drops target levels and class (nameplate hook, target window), its spell window, and the item
+window's additional information and spell section, with their options `target_level`, `npc_class`, `spell_info`
+and `item_info`. Old saved values are ignored and not written back. The Other item versions controls stay:
+`ui/modern/itemdisplay.lua` is now a copy of the client's stock Modern item window (hailstone-client main,
+2026-12-07) with one marked QoL block that draws those controls under the description. The block reads the item id
+from `hs.DisplayItemData(instance)` and calls the plugin's `item_versions_available` / `request_item_preview` as
+before.
+Why: The client now shows all of this itself (Spell Slot Details, tribute values, procs, levels), so QoL's copies
+were duplicate work and duplicate options. The item versions buttons exist only in QoL and the player wants them
+kept, inside the client's new item window.
+Accepted cost: the copied window must be copied again when the client's item window changes.
+Rules out: keeping QoL's own item window (it lacks the client's new item comparison); a separate window for the
+version buttons.

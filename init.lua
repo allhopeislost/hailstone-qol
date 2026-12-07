@@ -1,6 +1,5 @@
 local hs = require('hailstone')
 local mq = require('mq')
-local info = require('core.info')
 local function reportSaveError(err)
   hs.chat('QoL: could not save settings: ' .. tostring(err), 15)
 end
@@ -15,19 +14,12 @@ local function positiveInteger(value)
 end
 
 local features = {
-  {name = 'target_level', label = 'Show target levels'},
-  {name = 'npc_class', label = 'Show target class'},
-  {name = 'spell_info', label = 'Additional spell information'},
-  {name = 'item_info', label = 'Additional item information'},
   {name = 'item_preview', label = 'Item version windows'},
   {name = 'findwalk', label = 'Find window (/findW)'},
   {name = 'named_tracker', label = 'Named tracker (/named)'},
   {name = 'pet_chain', label = 'Pet chain (/petchain)'},
+  {name = 'pet_buffs', label = 'Pet buffs (/petbuffs)'},
 }
-
--- Puts the nameplate hook in or out of the hook table after an option changed; defined with
--- the hooks at the end of this file, and absent on a client without hs.hooks.
-local syncHooks
 
 if hs.option then
   for _, feature in ipairs(features) do
@@ -40,79 +32,10 @@ if hs.option then
       get = function() return settings.get(name) and 1 or 0 end,
       set = function(value)
         settings.set(name, value == 1)
-        if syncHooks then syncHooks() end
       end,
     }
   end
 end
-
--- Read-only snapshot of the two additional-information switches for the spell and item displays.
--- They read this once per frame so a per-id cache hit cannot keep showing details after a switch is
--- turned off, and a result cached while a switch was off cannot outlive it being turned on.
--- spell_view, item_info and item_spell_info keep their own guards; this only reports current values.
-hs.ui_function('display_options', function()
-  return {
-    spell_info = settings.get('spell_info') == true,
-    item_info = settings.get('item_info') == true,
-  }
-end)
-
-hs.ui_function('spell_info', function(id)
-  if not settings.get('spell_info') then return nil end
-  if not finite(id) or id <= 0 then return nil end
-  return info.spell(hs.spell(id))
-end)
-
--- The display gets structured effect rows as well as the existing text API.
--- The spell window's shape for one spell record: {effects = rows, metadata = header text}.
-local function spellView(spell)
-  local details = info.spell_details(spell, function(spellId)
-    local other = hs.spell(spellId)
-    if type(other) ~= 'table' then return nil end
-    return {name = other.name, summary = info.spell_summary(other)}
-  end)
-  return {effects = details.effects, metadata = table.concat(details.metadata, '\n')}
-end
-
-hs.ui_function('spell_view', function(id)
-  if not settings.get('spell_info') then return nil end
-  if not finite(id) or id <= 0 then return nil end
-  local spell = hs.spell(id)
-  if type(spell) ~= 'table' then return nil end
-  return spellView(spell)
-end)
-
--- The spell an item window's record carries (focus, proc, worn, click, then scroll), in the spell
--- window's shape plus id, name and kind (and for a proc: procRate, a text line; procLevel and
--- procRateModifier, numbers). Part of the item information switch; nil when the option
--- is off, the record has no spell id, or hs.spell is missing or has no record for it.
-hs.ui_function('item_spell_info', function(item)
-  if not settings.get('item_info') then return nil end
-  local id, kind = info.item_spell(item)
-  if not id or type(hs.spell) ~= 'function' then return nil end
-  local read, spell = pcall(hs.spell, id)
-  if not read or type(spell) ~= 'table' then return nil end
-  local view = spellView(spell)
-  view.id = positiveInteger(spell.id) and spell.id or id
-  view.name = type(spell.name) == 'string' and spell.name or nil
-  view.kind = kind
-  -- Only clients that send `procRate` / `procLevel` get these; older ones show the spell as before.
-  if kind == 'Proc' then
-    view.procRate = info.item_proc_rate(item)
-    view.procLevel = info.item_proc_level(item)
-    view.procRateModifier = info.item_proc_rate_modifier(item)
-  end
-  return view
-end)
-
--- The player's level, for the item display's proc level line (red when the proc needs more). Read per
--- frame by the display, so it follows a level up while the window is open. nil when unknown.
-hs.ui_function('player_level', function()
-  if type(hs.player) ~= 'function' then return nil end
-  local ok, player = pcall(hs.player)
-  if not ok or type(player) ~= 'table' or not positiveInteger(player.level) then return nil end
-  return player.level
-end)
 
 -- FindWalk (ui/modern/findwalk.lua). The window is a separate script: it asks for its state and its rows here, so the
 -- spawn list, filtering and sorting stay in core/findwalk.lua and only the visible rows cross over.
@@ -155,7 +78,9 @@ hs.ui_function('findwalk_rows', function(query)
   if type(player) ~= 'table' or player.in_zone == false then return {rows = {}, total = 0, has_role = false} end
   local me = positiveInteger(player.spawn_id) and type(hs.spawn) == 'function' and hs.spawn(player.spawn_id)
   if type(me) == 'table' then me.id = player.spawn_id else me = nil end
-  local rows, total = find.rows(hs.spawns(), me, query)
+  -- the window reads the zone exits (a UI function) and sends them along; core/findwalk.lua checks every field
+  local exits = type(query) == 'table' and query.exits or nil
+  local rows, total = find.rows(hs.spawns(), me, query, exits)
   return {rows = find.plain(rows), total = total, has_role = find.hasRole(rows)}
 end)
 
@@ -487,128 +412,37 @@ pcall(mq.bind, '/petchain', function(arg)
 end)
 pcall(hs.menu, 'Pet chain', '/petchain')
 
+-- Pet buffs (core/petbuffs.lua, ported from the standalone petbuffs script): one pass over the player's
+-- pets, casting the lasting beneficial gems they lack. Its tick comes from the UI frame loop via frame()
+-- below and is throttled inside; a running pass is advanced by that tick alone.
+local petbuffs = require('core.petbuffs')
+local buffs = petbuffs.attach(mq, hs, {
+  enabled = function() return settings.get('pet_buffs') end,
+  say = function(text) pcall(hs.chat, '[Pet Buffs] ' .. text, 15) end,
+})
+pcall(mq.bind, '/petbuffs', function(arg)
+  if not settings.get('pet_buffs') then
+    pcall(hs.chat, 'QoL: pet buffs are turned off; enable it under Options \xE2\x86\x92 Plugins.', 15)
+    return
+  end
+  buffs.command(arg)
+end)
+pcall(hs.menu, 'Pet buffs', '/petbuffs')
+
 -- The one call the window scripts make every frame (ui/modern/petchain.lua shares it between them):
--- it ticks the pet chain, which throttles itself to its tick rate, and says which QoL windows are open
--- as bit flags. A closed window then costs no call of its own; an open one asks for its state as before.
+-- it ticks the pet chain and the pet buffs, which throttle themselves to their tick rates, and says which
+-- QoL windows are open as bit flags. A closed window then costs no call of its own; an open one asks for its
+-- state as before.
 -- An option that is off closes its windows here, as findwalk_state and named_state do.
 local FRAME_FIND, FRAME_NAMED, FRAME_NAMED_EDIT = 1, 2, 4
 hs.ui_function('frame', function()
   pet.tick()
+  buffs.tick()
   if not settings.get('findwalk') then findWalkState.open = false end
   if not settings.get('named_tracker') then namedState.open, namedState.edit = false, false end
   return (findWalkState.open and FRAME_FIND or 0) + (namedState.open and FRAME_NAMED or 0)
     + (namedState.edit and FRAME_NAMED_EDIT or 0)
 end)
-
--- A living NPC's class short name, or nil when the client sends no playable class id.
-local function className(spawn)
-  local id = spawn and spawn.class
-  if type(id) == 'number' and id % 1 == 0 then return info.classes[id] end
-end
-
--- Merchants, bankers and trainers carry a class id past the playable ones: they get no level either.
-local function isServiceNpc(spawn)
-  local id = spawn.class
-  return type(id) == 'number' and id % 1 == 0 and id > #info.classes
-end
-
--- The nameplate/target suffix: "[12]", "[WAR]" or "[12 WAR]", and "" when neither shows.
--- Built from two locals instead of a per-call parts table.
-local function buildDetail(spawn, level, class)
-  local levelText
-  if level and type(spawn.level) == 'number' and spawn.level > 0 and not isServiceNpc(spawn) then
-    levelText = tostring(spawn.level)
-  end
-  local name = class and className(spawn)
-  if not levelText and not name then return '' end
-  if not name then return ' [' .. levelText .. ']' end
-  if not levelText then return ' [' .. name .. ']' end
-  return ' [' .. levelText .. ' ' .. name .. ']'
-end
-
--- The suffix depends only on the spawn's level and class and on the two switches, and the nameplate hook
--- asks for it for every plate every frame. It is therefore kept for whole-number levels and classes, as
--- suffixes[switches][level][class]; any other record (no class, a fractional level) is built each time.
--- The memo starts again when it holds SUFFIX_MEMO_MAX suffixes.
-local SUFFIX_MEMO_MAX = 4096
-local suffixes, suffixCount = {{}, {}, {}, {}}, 0
-
-local function detail(spawn, level, class)
-  local spawnLevel, spawnClass = spawn.level, spawn.class
-  if math.type(spawnLevel) ~= 'integer' or math.type(spawnClass) ~= 'integer' then
-    return buildDetail(spawn, level, class)
-  end
-  local switches = (level and 1 or 0) + (class and 2 or 0) + 1 -- 1 to 4: which of the two switches are on
-  local byLevel = suffixes[switches]
-  local byClass = byLevel[spawnLevel]
-  local suffix = byClass and byClass[spawnClass]
-  if not suffix then
-    if suffixCount >= SUFFIX_MEMO_MAX then
-      suffixes, suffixCount = {{}, {}, {}, {}}, 0
-      byLevel, byClass = suffixes[switches], nil
-    end
-    if not byClass then
-      byClass = {}
-      byLevel[spawnLevel] = byClass
-    end
-    suffix = buildDetail(spawn, level, class)
-    byClass[spawnClass], suffixCount = suffix, suffixCount + 1
-  end
-  return suffix
-end
-
-hs.ui_function('item_info', function(item)
-  if not settings.get('item_info') then return nil end
-  return info.item(item)
-end)
-
--- The target window asks every frame. Cache the suffix by the resolved target id and the two
--- switches; the id is still read each call so a target switch is seen right away, and the
--- switches are part of the key so flipping an option recomputes on the next frame.
-local targetNameCache = {valid = false, id = nil, level = nil, class = nil, suffix = nil}
-local targetNoId = {} -- key for a missing target id (nil/false)
-
-hs.ui_function('target_name', function(name)
-  local showLevel, showClass = settings.get('target_level'), settings.get('npc_class')
-  if (not showLevel and not showClass) or type(name) ~= 'string' then return name end
-  local id = mq.TLO.Target.ID()
-  local key = id or targetNoId
-  if targetNameCache.valid and targetNameCache.id == key
-      and targetNameCache.level == showLevel and targetNameCache.class == showClass then
-    return name .. targetNameCache.suffix
-  end
-  local spawn = id and hs.spawn(id)
-  local suffix = ''
-  if spawn and spawn.npc and not spawn.corpse then
-    suffix = detail(spawn, showLevel, showClass)
-  end
-  targetNameCache.valid, targetNameCache.id = true, key
-  targetNameCache.level, targetNameCache.class = showLevel, showClass
-  targetNameCache.suffix = suffix
-  return name .. suffix
-end)
-
--- Supported custom clients supply nameplate text to this hook.
-if hs.hooks then
-  local function nameplateHook(spawn, text)
-    if not spawn or not spawn.npc or spawn.corpse or type(text) ~= 'string' then return nil end
-    local suffix = detail(spawn, settings.get('target_level'), settings.get('npc_class'))
-    if suffix == '' then return nil end
-    return text .. suffix
-  end
-
-  -- The client runs the hook for every name plate each frame, and builds the spawn record for it
-  -- first. While its options are off it is therefore taken out of the table the client reads, so that
-  -- call is not made at all. The hook keeps its own option checks as well.
-  -- NPCs on the map are the client's own /mapfilter now (D066); QoL sets no map_spawn hook.
-  local hooks = {}
-  function syncHooks()
-    local plates = settings.get('target_level') or settings.get('npc_class')
-    hooks.nameplate = plates and nameplateHook or nil
-  end
-  syncHooks()
-  hs.hooks(hooks)
-end
 
 function projectTriune(server)
   if type(server) ~= 'table' then return false end

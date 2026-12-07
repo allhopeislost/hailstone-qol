@@ -3,14 +3,11 @@ local M = {}
 local VERSION = 1
 local FILE = 'qol.lua'
 local DEFAULTS = {
-  target_level = true,
-  npc_class = true,
-  spell_info = true,
-  item_info = true,
   item_preview = false,
   findwalk = true,
   named_tracker = true,
   pet_chain = true,
+  pet_buffs = true,
 }
 
 local function defaults()

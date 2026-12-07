@@ -88,7 +88,8 @@ local ui = {
     record({kind = 'check', label = name, checked = value, x0 = cursor.x, y0 = cursor.y, x1 = cursor.x + w,
       y1 = cursor.y + 17})
     item(cursor.x, cursor.y, cursor.x + w, cursor.y + 17)
-    return clicks[label] and not value or value, clicks[label] == true
+    if clicks[label] then return not value, true end -- a click turns it either way
+    return value, false
   end,
   SameLine = function(offset, spacing) cursor = {x = lastItem.x1 + (spacing or 8), y = lastItem.y0} end,
   BeginChild = function(id, w, h)
@@ -158,11 +159,18 @@ local qol = {
   findwalk_state = function() return open end,
   findwalk_close = function() open.open = false end,
   findwalk_rows = function(query)
-    local rows, total = find.rows(zone, me, query)
+    local rows, total = find.rows(zone, me, query, query.exits)
     return {rows = find.plain(rows), total = total, has_role = find.hasRole(rows)}
   end,
   findwalk_travel = function(id) travelled = id return {ok = true} end,
 }
+-- the client's map functions the window calls itself: the zone exits and the walk through one
+local exits, walked, walkTo = {}, nil, {40, 0}
+-- A plugin window's globals only inherit `hs` (through __index), as in the client, so a rawget finds nothing.
+setmetatable(_G, {__index = {hs = {UI = {map = {
+  ZoneExits = function() return exits end,
+  ZoneExitWalk = function(zone) walked = zone if walkTo then return walkTo[1], walkTo[2] end end,
+}}}}})
 local drawWindow
 eq = {
   Plugin = function() return qol end,
@@ -394,6 +402,41 @@ assert(not headText('ROLE') and find_op('triangle') and #all('triangle') == 1)
 local arrowAtName = find_op('triangle')
 assert(arrowAtName.pts[1] > headText('NAME').x + headText('NAME').w and arrowAtName.pts[2] > arrowAtName.pts[6],
   'the arrow is back on NAME, pointing up')
+
+-- zone lines: listed whatever the filters say, with the role Zone line, counted apart from the spawns
+exits = {{id = 2, zone = 'qeynos', name = 'South Qeynos', x = 45, y = 0, x0 = 40, y0 = -5, x1 = 50, y1 = 5}}
+open.search, open.serial = 'qeynos', 4
+settle()
+assert(headText('ROLE') and find_op('text', function(o) return o.text == 'Zone line' end), 'the Role column says Zone line')
+local zoneName = find_op('text', function(o) return o.text == 'South Qeynos' end)
+assert(zoneName and zoneName.color == palette.accent, 'a zone line is listed by its long name, in the accent colour')
+assert(find_op('text', function(o) return o.text == '40' and o.align == 'right' end), 'its distance is to the nearest edge')
+assert(find_op('text', function(o) return o.text == '0 of 14 spawns, 1 zone line' end), 'counted apart')
+assert(find_op('hit', function(o) return o.id == '##fwr-2' end), 'its row id is the zone id made negative')
+travelled, walked = nil, nil
+frame({clicks = {['##fwr-2'] = true}})
+frame({clicks = {['##fwtravel'] = true}})
+assert(walked == 'qeynos' and travelled == nil, 'Travel to walks through the zone line, it targets nothing')
+frame()
+assert(find_op('text', function(o) return o.text == 'Selected: South Qeynos' end))
+walkTo = nil
+frame({clicks = {['##fwtravel'] = true}})
+frame()
+assert(find_op('text', function(o) return o.text:find('No way') and o.color == palette.bad end), 'no line: said so')
+walkTo, walked = {40, 0}, nil
+doubleClick = true
+frame({hover = '##fwr-2'})
+doubleClick = false
+assert(walked == 'qeynos', 'a double click walks through it too')
+local zoneCheck = find_op('check', function(o) return o.label == 'Zone' end)
+assert(zoneCheck and zoneCheck.checked == true, 'a Zone filter, on at first')
+frame({clicks = {['Zone##fwzone'] = true}})
+settle()
+assert(not find_op('text', function(o) return o.text == 'South Qeynos' end), 'the Zone filter off hides zone lines')
+frame({clicks = {['Zone##fwzone'] = true}})
+settle()
+assert(find_op('text', function(o) return o.text == 'South Qeynos' end), 'and on shows them again')
+exits = {}
 
 -- closing the dialog closes it for good
 dialog.onClose()
