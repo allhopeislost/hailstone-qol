@@ -13,7 +13,7 @@ local function frameFlags()
     polledFrame = frame
     if not frameFn then
       -- kept once found: the object only names the plugin, and a call to a stopped plugin answers nil
-      local qol = eq.Plugin("script:qol")
+      local qol = hs.Plugin("script:qol")
       frameFn = qol and qol.frame
     end
     flags = math.tointeger(frameFn and frameFn()) or 0
@@ -24,5 +24,5 @@ rawset(_G, FRAME_FLAGS, frameFlags)
 
 -- The chain only matters in game; this hidden callback makes sure the call is made on a frame no window asks.
 ui.window("PetChain", function()
-  if eq.InGame() then frameFlags() end
+  if hs.InGame() then frameFlags() end
 end)

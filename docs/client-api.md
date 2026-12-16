@@ -18,7 +18,7 @@ Update this file whenever the add-on starts using, or stops using, a client func
 | `hs.option{...}` | the options in Options → Plugins | source |
 | `ui.GetSetting(name)`, `ui.SetSetting(name, value)` | read/write the client's settings; QoL windows default `hud.esc.<screen>` on for Esc-to-close (plugin namespace) | source |
 | `ui.IsKeyPressed(ui.Key.Escape)`, `ui.GetFrameCount()`, `ui.IsWindowHovered()` | Esc-to-close in the QoL windows themselves; the pack's escape library cannot see a plugin's screens | source |
-| `hs.ui_function(name, fn)`, `eq.Plugin('script:qol')` | the windows call into `init.lua` (the item window tries `hs.Plugin` first) | source |
+| `hs.ui_function(name, fn)`, `hs.Plugin('script:qol')`, `hs.InGame()` | the windows call into `init.lua`. Client main removed the `eq` alias from client Lua (client PR #453, before 0.8); `hs` also works on 0.7.x, so the windows use only `hs` | source |
 | `hs.DisplayItemData(instance)` (falls back to `eq.DisplayItemData`) | the id of the item an item window shows (Other versions) | source |
 | `hs.UI.*` (UI script) | everything else in `ui/modern/itemdisplay.lua`, a copy of the client's stock item window (D071) | source |
 | `hs.spawn(id)`, `hs.player()` | target data | source |
@@ -49,12 +49,12 @@ the client's own list windows do (`ui/modern/spellbook.lua`, `abilitybook.lua`).
 
 ### Frame poll (add-on API)
 
-`eq.Plugin('script:qol').frame()` is registered through `hs.ui_function` by this add-on. It ticks the pet chain
+`hs.Plugin('script:qol').frame()` is registered through `hs.ui_function` by this add-on. It ticks the pet chain
 and returns which QoL windows are open as an integer of bit flags: 1 Find, 2 Named, 4 the Named editor. An option
 that is off closes its windows in the same call. `ui/modern/petchain.lua` calls it at most once a rendered frame
 (`ui.GetFrameCount`), in game only, and publishes the answer as the function `qolFrameFlags` in the add-on's UI
 globals; the window scripts of one add-on folder share those globals (reference client `ui/lua/lua_host.cpp`,
-`make_env`). The object `eq.Plugin` returns only names the plugin, so the `frame` function taken from it is kept;
+`make_env`). The object `hs.Plugin` returns only names the plugin, so the `frame` function taken from it is kept;
 a call to a stopped plugin returns nil, which counts as nothing open.
 
 Since D071 the add-on sets no hooks: levels and class on nameplates are the client's own, as NPCs on the map
@@ -99,7 +99,7 @@ Zone lines: only UI scripts have them (`hs.UI.map.ZoneExits`, client `src/app/lu
 reads them and sends them to `findwalk_rows` as `query.exits`. The exits are in map units and spawns in world (zone
 file) coordinates: map x is -world y, map y is -world x (client `game/map_data.h` `world_to_map`). An exit has no
 height, so its distance is flat, to the nearest edge of the box round its lines.
-A plugin window's globals only inherit `hs`, `eq` and `ui` (through `__index`; client `src/ui/lua/lua_host.cpp`), so
+A plugin window's globals only inherit `hs` and `ui` (through `__index`; client `src/ui/lua/lua_host.cpp`; `eq` too before client PR #453), so
 read them as plain globals: `rawget(_G, "hs")` is nil there. The first zone-line build did that and listed none.
 Known client limit (seen ingame 2026-12-05, ecommons → Nektulos): `ZoneExitWalk` takes the goal's height from the
 player's, clamped into the line's box, not from the floor there. From a spot whose height differs a lot (a tunnel),

@@ -316,8 +316,8 @@ end
 ui.window("FindWalk", function()
   -- closed, by the frame poll: nothing to ask the plugin. Without the poll (petchain.lua did not load) ask as before.
   local poll = rawget(_G, FRAME_FLAGS)
-  local closed = not eq.InGame() or (poll ~= nil and poll() & FLAG_OPEN == 0)
-  local qol = not closed and eq.Plugin("script:qol")
+  local closed = not hs.InGame() or (poll ~= nil and poll() & FLAG_OPEN == 0)
+  local qol = not closed and hs.Plugin("script:qol")
   local open = qol and qol.findwalk_state()
   if type(open) ~= "table" or not open.open then
     state.wasOpen = false

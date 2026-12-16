@@ -77,7 +77,7 @@ local function newEnv()
     windows[name] = fn
     order[#order + 1] = name
   end}, {__index = ui})
-  env.eq = {
+  env.hs = {
     Plugin = function() return havePlugin and qol or nil end,
     InGame = function() return inGame end,
   }

@@ -167,15 +167,15 @@ local qol = {
 -- the client's map functions the window calls itself: the zone exits and the walk through one
 local exits, walked, walkTo = {}, nil, {40, 0}
 -- A plugin window's globals only inherit `hs` (through __index), as in the client, so a rawget finds nothing.
-setmetatable(_G, {__index = {hs = {UI = {map = {
-  ZoneExits = function() return exits end,
-  ZoneExitWalk = function(zone) walked = zone if walkTo then return walkTo[1], walkTo[2] end end,
-}}}}})
-local drawWindow
-eq = {
+setmetatable(_G, {__index = {hs = {
   Plugin = function() return qol end,
   InGame = function() return true end,
-}
+  UI = {map = {
+    ZoneExits = function() return exits end,
+    ZoneExitWalk = function(zone) walked = zone if walkTo then return walkTo[1], walkTo[2] end end,
+  }},
+}}})
+local drawWindow
 _G.ui = {window = function(name, fn) drawWindow = fn end}
 for k, v in pairs(ui) do _G.ui[k] = v end
 local realDofile = dofile

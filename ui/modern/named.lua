@@ -556,10 +556,10 @@ end
 -- named_state() and the plugin, or nil when the frame poll says the window with this bit is closed: nothing is
 -- asked of the plugin then. Without the poll (petchain.lua did not load) the state is asked for as before.
 local function openState(bit)
-  if not eq.InGame() then return nil end
+  if not hs.InGame() then return nil end
   local poll = rawget(_G, FRAME_FLAGS)
   if poll ~= nil and poll() & bit == 0 then return nil end
-  local qol = eq.Plugin("script:qol")
+  local qol = hs.Plugin("script:qol")
   local open = qol and qol.named_state()
   if type(open) ~= "table" then return nil end
   return open, qol
