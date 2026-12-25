@@ -13,7 +13,9 @@ import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "0.4.1"
+VERSION = "0.4.2"
+# The name players see beside `qol`; needs a client whose make_addon.py knows --title.
+TITLE = "Quality of Life"
 
 # The manifest's capability ceiling. `commands` lets the dialogs' close box
 # (and Esc/menu Close) hide the game window; `actions` lets the displays'
@@ -107,6 +109,8 @@ def main() -> int:
                 str(make_addon),
                 "--name",
                 "qol",
+                "--title",
+                TITLE,
                 "--kind",
                 "script",
                 "--version",
